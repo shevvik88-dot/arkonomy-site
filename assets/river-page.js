@@ -11,7 +11,7 @@ const iso = (n) => { const d = dayOf(n); return `${d.getFullYear()}-${String(d.g
 const usd = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 const short = (n) => dayOf(n).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const bill = (n, name, amount, kind = 'bill') => ({ kind, name, amount, date: iso(n) });
-const obligations = [bill(2, 'Phone', 75), bill(4, 'Car payment', 389), bill(5, 'Rent', 1650), bill(8, 'Streaming', 15), bill(11, 'Credit card', 120, 'card_payment')];
+const obligations = [bill(2, 'Electric', 75), bill(4, 'Car payment', 389), bill(6, 'Rent', 1650), bill(8, 'Streaming', 15), bill(11, 'Credit card', 120, 'card_payment')];
 const path = paydayPath({ state: 'thin', balance: 3240, dailySafe: DAILY, leftAfter: 891, cycleEnd: iso(DAYS), nextPaycheck: { date: iso(DAYS), amount: 2600 }, obligations },
   { today, categoryOf: (name) => (name === 'Streaming' ? 'Subscriptions' : null) });
 const scene = sceneOf(path);
@@ -23,7 +23,12 @@ const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v) => Math.max(0, Math.min(1, v));
 const view = { font: 'Inter, sans-serif', still, logo, sign: { bg: '#0b1426d9', gold: '#e8c97d', ink: '#0b1426', text: '#ffffff' },
   label: (b) => `${b.name} ${usd(b.amount)}`, paydayLabel: `Payday +${usd(path.payday.amount)}` };
-let x = 0, raf = 0, painted = 0, shownDay = -1;
+let x = 0, raf = 0, painted = 0, shownDay = -1, cost = 0, awakeUntil = 0;
+// The water moves while you scroll and a little after, then rests: no canvas
+// running for as long as the page is open.
+const REST_AFTER_MS = 6000;
+// Drawing one frame takes longer than this → a slow device: the water moves only with the scroll.
+const SLOW_MS = 9;
 
 // 0 at the top of the page, 1 when the hero is scrolled through.
 const progress = () => clamp(scrollY / Math.max(1, hero.offsetHeight - innerHeight));
@@ -50,20 +55,25 @@ function frame(now) {
   const after = clamp((scrollY - hero.offsetHeight + innerHeight) / innerHeight);
   const target = still ? 0 : p * scene.end + after * 1.4;
   const moving = Math.abs(target - x) > .004;
-  if (now - painted > 30) {
+  // A slow device gets a smaller canvas and fewer frames.
+  const slow = cost > SLOW_MS;
+  const due = now - painted > (slow ? 45 : 30);
+  if (due) {
     painted = now;
     x = moving ? x + (target - x) * .2 : target;
-    const w = canvas.clientWidth, h = canvas.clientHeight, r = Math.min(1.5, devicePixelRatio || 1);
+    const w = canvas.clientWidth, h = canvas.clientHeight, r = slow ? 1 : Math.min(1.5, devicePixelRatio || 1), t0 = performance.now();
     if (canvas.width !== Math.round(w * r) || canvas.height !== Math.round(h * r)) { canvas.width = Math.round(w * r); canvas.height = Math.round(h * r); }
     g.setTransform(r, 0, 0, r, 0, 0);
     const wide = w > 980, s = still ? 0 : clamp(p * 6), e = s * s * (3 - 2 * s);
     drawRiver(g, w, h, scene, { ...view, x, now: now / 1000, centre: wide ? .7 - .2 * e : .5, horizon: wide ? .47 : .64 - .2 * e });
+    cost += (performance.now() - t0 - cost) * .15;
   }
   // Move while sailing and wherever the river is in plain sight; rest under the text.
   const open = scrollY < hero.offsetHeight || last.getBoundingClientRect().top < innerHeight;
-  if (moving || (!still && open)) wake();
+  if (!due || moving || (!still && open && cost <= SLOW_MS && now < awakeUntil)) next();
 }
-function wake() { if (!raf) raf = requestAnimationFrame(frame); }
+function next() { if (!raf) raf = requestAnimationFrame(frame); }
+function wake() { awakeUntil = performance.now() + REST_AFTER_MS; next(); }
 
 logo.onload = wake;
 logo.src = 'brand-symbol.png';
