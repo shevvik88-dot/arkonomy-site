@@ -1,0 +1,60 @@
+# The banks with a road, a clearing for the harbour and a place for the house by the water. land.py <work dir>/ <land.js to write>
+import json, base64, sys, numpy as np
+S = sys.argv[1]; OUT = sys.argv[2]
+rows = np.array(json.load(open(S + 'rows.json')), float); n = len(rows)
+g = np.fromfile(S + 'ground.bin', '<i2').reshape(n, 44, 2); X = g[:, :, 0] / 70.; Z = g[:, :, 1] / 200.; paint = np.fromfile(S + 'paint.bin', 'u1').reshape(n, 44, 2).copy()
+pl = np.fromfile(S + 'plants.bin', 'u1').reshape(-1, 10).copy()
+shore = np.array([np.interp(0, Z[j, :22][::-1][np.argsort(Z[j, :22][::-1])], X[j, :22][::-1][np.argsort(Z[j, :22][::-1])]) for j in range(n)])
+def smooth(v, sig):
+    out = np.empty_like(v)
+    for j in range(n): w = np.exp(-((rows - rows[j]) / sig) ** 2 / 2); out[j] = (w * v).sum() / w.sum()
+    return out
+END = 301.
+road = smooth(shore, 9) - 8.4
+# into the harbour square behind the quay
+t = np.clip((rows - 262) / 38, 0, 1); t = t * t * (3 - 2 * t); road = road - 1.2 * t
+z = smooth(np.array([np.interp(road[j], X[j, :22], Z[j, :22]) for j in range(n)]), 12); z = np.maximum(z, 1.15)
+Z2 = Z.copy(); HALF = 1.9
+for j in range(n):
+    if rows[j] > END + 3: break
+    a, b = road[j] - HALF - .5, road[j] + HALF + .5
+    for i in range(21):
+        if X[j, i + 1] >= a and X[j, i] <= b:
+            for k in (i, i + 1): Z2[j, k] = z[j] - .10
+# flat ground under the house, the harbour and the lighthouse
+def flat(x0, x1, y0, y1, h, soft=4.):
+    for j in range(n):
+        for i in range(44):
+            if Z[j, i] < .7: continue
+            d = max(x0 - X[j, i], X[j, i] - x1, y0 - rows[j], rows[j] - y1, 0) / soft
+            if d < 1: w = 1 - d * d * (3 - 2 * d); Z2[j, i] = Z2[j, i] * (1 - w) + h * w
+flat(-31, -20, 107, 118, 1.6); flat(-36, -17.5, 299, 336, 1.45, 5)
+xy = pl[:, :6].copy().view('<i2').reshape(-1, 3); px, py = xy[:, 0] / 70., xy[:, 1] / 55.; tree = pl[:, 6] < 6
+rx = np.interp(py, rows, road); on = (np.abs(px - rx) < 2.7) & (py < END + 2)
+near = tree & (np.abs(px - rx) < 5.2) & (py < END + 2)
+house = (np.abs(px + 25) < 8.5) & (py > 100) & (py < 120) & (tree | (np.hypot(px + 25, py - 112) < 6.5))
+# houses must be seen from the river: nothing tall between them and the water
+front = tree & (px > -34) & (px < rx) & (py > 74) & (py < 107)
+sh = np.interp(py, rows, shore)
+harbour = (px < sh + 3) & (px > -46) & (py > 284) & (py < 346) & (tree | ((px > -38) & (py > 298) & (py < 338)) | ((px > sh - 5) & (py > 285) & (py < 330)))
+light = (np.hypot(px - 15, py - 318) < 9) & (tree | (np.hypot(px - 15, py - 318) < 5))
+gone = on | near | house | front | harbour | light
+print('plants', len(pl), 'gone', gone.sum(), 'trees gone', (gone & tree).sum())
+# plants near a changed ground stand on it
+keep = ~gone; pk = pl[keep]; kx, ky = px[keep], py[keep]
+def gz(Zs, x, y):
+    j = int(np.clip(np.searchsorted(rows, y) - 1, 0, n - 2)); f = (y - rows[j]) / (rows[j + 1] - rows[j])
+    return np.interp(x, X[j], Zs[j]) * (1 - f) + np.interp(x, X[j + 1], Zs[j + 1]) * f
+zz = pk[:, :6].copy().view('<i2').reshape(-1, 3).copy()
+for i in range(len(pk)):
+    d = gz(Z2, kx[i], ky[i]) - gz(Z, kx[i], ky[i])
+    if abs(d) > .02: zz[i, 2] += int(round(d * 200))
+pk[:, :6] = zz.astype('<i2').view('u1').reshape(-1, 6)
+paint[:, :, 0] = 0 # the old track is gone; the road is a shape of its own
+g2 = g.copy(); g2[:, :, 1] = np.round(Z2 * 200)
+R = [(float(rows[j]), round(float(road[j]), 2), round(float(z[j]), 2)) for j in range(n) if rows[j] <= END]
+b64 = lambda a: base64.b64encode(a.tobytes()).decode()
+num = lambda v: ('%g' % v)
+open(OUT, 'w').write('// The banks of the river and what grows there, exported from the 3D set.\nexport const rows = [' + ','.join(num(r) for r in rows) + '], across = 44;\n// The road along the left bank: [y, x, height] of its middle line.\nexport const road = ' + json.dumps(R, separators=(',', ':')) + ';\nexport const ground = "' + b64(g2) + '";\nexport const paint = "' + b64(paint) + '";\nexport const plants = "' + b64(pk) + '";\n')
+np.savez(S + 'land.npz', rows=rows, X=X, Z=Z2, shore=shore, road=road, rz=z)
+for y in (30, 86, 112, 160, 240, 290, 300): j = abs(rows - y).argmin(); print(rows[j], 'shore %.1f road %.1f z %.2f' % (shore[j], road[j], z[j]))
