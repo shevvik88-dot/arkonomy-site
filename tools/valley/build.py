@@ -1,10 +1,10 @@
-# Car, yard, camp, harbour, pier and lighthouse: builds the shapes and records their light. build.py <work dir>/ <size> <samples>
+# Car, yard, camp, harbour, pier and lighthouse: builds the shapes and records their light. build.py <work dir>/ <size> <samples; 0 keeps the last recording, for changes that leave every shape as it was>
 import bpy, bmesh, math, sys, json, os, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mathutils import Vector, Matrix
 S, SIZE, SPP = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 bpy.ops.wm.read_factory_settings(use_empty=True)
-sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = SPP; sc.cycles.use_denoising = False; sc.cycles.max_bounces = 4; sc.cycles.diffuse_bounces = 3; sc.cycles.sample_clamp_direct = 2.5; sc.cycles.sample_clamp_indirect = .8
+sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = max(1, SPP); sc.cycles.use_denoising = False; sc.cycles.max_bounces = 4; sc.cycles.diffuse_bounces = 3; sc.cycles.sample_clamp_direct = 2.5; sc.cycles.sample_clamp_indirect = .8
 L = np.load(S + 'land.npz')
 SIGN = json.load(open(os.path.dirname(os.path.abspath(__file__)) + '/sign.json')) # the outline of the Arkonomy sign, one unit across
 MATS = {}; GLOWS = []
@@ -251,22 +251,46 @@ im = bpy.data.images.new('bake', SIZE, SIZE, alpha=True, float_buffer=True); im.
 for m in MATS.values(): n = m.node_tree.nodes.new('ShaderNodeTexImage'); n.image = im; m.node_tree.nodes.active = n
 LIGHT = {'night': dict(to=(-.485, -.621, .616), amb=(.075, .13, .25), key=(.42, .73, 1.40), soft=.02, fire=260, k=1), 'sun': dict(to=(0, .97, .17), amb=(.74, .62, .66), key=(7.5, 4.3, 2.1), soft=.03, fire=150, k=2)}
 sc.render.bake.margin = 3; sc.render.bake.use_clear = True; pick(obs)
-for name, q in LIGHT.items():
+for name, q in LIGHT.items() if SPP else ():
     so.rotation_euler = Vector(q['to']).to_track_quat('Z', 'Y').to_euler(); m = max(q['key']); sun.color = [v / m for v in q['key']]; sun.energy = m; sun.angle = q['soft']; bg.inputs[0].default_value = (*q['amb'], 1); fire.energy = q['fire']
     for e, a, b in GLOWS: e.inputs[1].default_value = a if name == 'night' else b
     bpy.ops.object.bake(type='COMBINED', pass_filter={'EMIT', 'DIRECT', 'INDIRECT', 'DIFFUSE'}); a = np.empty(SIZE * SIZE * 4, 'f4'); im.pixels.foreach_get(a); np.save(S + f'bake-{name}.npy', a.reshape(SIZE, SIZE, 4)[::-1]); print('baked', name)
+# Wheels turn, so the light recorded on them must not: every ring, disc and spoke takes its own mean, one for each side of the car.
+from PIL import Image, ImageDraw, ImageFilter
+def wheel(q, f, me): # 1 the back wheel, 2 the front one, 0 the rest of the car
+    if q.name not in cars.KINDS or q.mats[f.material_index].name not in ('tyre', 'chrome', 'rim', 'trim'): return 0
+    K = cars.KINDS[q.name]; v = [me.vertices[i].co for i in f.vertices]
+    return next((i + 1 for i, y in enumerate(K['wheels']) if all(math.hypot(p.y - y, p.z - K['r']) < K['r'] * 1.002 and abs(p.x) > .55 for p in v)), 0)
+groups = {}; rest = []
+for ob, q in zip(obs, parts):
+    me = ob.data; uv = me.uv_layers['atlas'].data
+    for f in me.polygons:
+        t = [(uv[i].uv.x * SIZE, (1 - uv[i].uv.y) * SIZE) for i in f.loop_indices]
+        if wheel(q, f, me): c = f.center; K = cars.KINDS[q.name]; y = K['wheels'][wheel(q, f, me) - 1]; far = max(math.hypot(me.vertices[i].co.y - y, me.vertices[i].co.z - K['r']) for i in f.vertices); groups.setdefault((q.name, c.x > 0, q.mats[f.material_index].name, round(far / K['r'], 2), abs(f.normal.x) > .7), []).append(t)
+        else: rest.append(t)
+def cover(tris): im_ = Image.new('L', (SIZE, SIZE)); d = ImageDraw.Draw(im_); [d.polygon(t, fill=255, outline=255) for t in tris]; return im_
+busy = np.asarray(cover(rest)) > 0
+for name in LIGHT:
+    a = np.load(S + f'bake-{name}.npy')
+    for tris in groups.values():
+        im_ = cover(tris); own = np.asarray(im_) > 0; wide = (np.asarray(im_.filter(ImageFilter.MaxFilter(5))) > 0) & ~busy; lit = own & (a[..., 3] > 0); a[wide | own, :3] = a[lit, :3].mean(0)
+    np.save(S + f'bake-{name}.npy', a)
+print('wheels', len(groups), 'kinds of surface')
 # shapes
 out = {}; P, F = [], []; base = 0; first = 0; GLOSS = {'paint': (255, 120), 'glass': (0, 255), 'chrome': (0, 190), 'rim': (0, 90), 'trim': (0, 40)}
 for ob, q in zip(obs, parts):
     me = ob.data; uv = me.uv_layers['atlas'].data; seen = {}; idx = []
-    car = q.name in cars.KINDS; names = [m.name for m in q.mats]; cn = me.corner_normals
+    car = q.name in cars.KINDS; names = [m.name for m in q.mats]; cn = me.corner_normals; dark = None
+    if car: f = max((f for f in me.polygons if names[f.material_index] == 'trim' and not wheel(q, f, me)), key=lambda f: f.area); dark = sum((uv[i].uv for i in f.loop_indices), Vector((0, 0))) / 3 # the seams of the doors are thinner than a point of the picture: they borrow a dark one
     for f in me.polygons:
-        kk = GLOSS.get(names[f.material_index], (0, 0)) if car else (0, 0)
+        kk = GLOSS.get(names[f.material_index], (0, 0)) if car else (0, 0); turns = wheel(q, f, me); seam = car and not turns and names[f.material_index] == 'trim' and f.area < .012
         for li in f.loop_indices:
-            n = cn[li].vector if car else f.normal; v = me.vertices[me.loops[li].vertex_index].co; u = uv[li].uv; R = lambda t, st: round(t / st) * st; k = (R(v.x * 1500, 8), R(v.y * 1500, 8), R(v.z * 1500, 8), R(u.x * 65535, 16), R((1 - u.y) * 65535, 16), round(n.x * 127), round(n.y * 127), round(n.z * 127), *kk)
+            n = cn[li].vector if car else f.normal; v = me.vertices[me.loops[li].vertex_index].co; u = dark if seam else uv[li].uv; R = lambda t, st: round(t / st) * st; k = (R(v.x * 1500, 8), R(v.y * 1500, 8), R(v.z * 1500, 8), R(u.x * 65535, 16), R((1 - u.y) * 65535, 16), round(n.x * 127), round(n.y * 127), round(n.z * 127), *kk, turns)
             if k not in seen: seen[k] = base + len(seen); P.append(k)
             idx.append(seen[k])
-    F += idx; out[q.name] = {'from': first, 'count': len(idx), 'at': [round(v, 2) for v in q.at]}; first += len(idx); base += len(seen)
+    F += idx; out[q.name] = {'from': first, 'count': len(idx), 'at': [round(v, 2) for v in q.at]}
+    if car: K = cars.KINDS[q.name]; out[q.name]['axles'] = [*K['wheels'], K['r']]
+    first += len(idx); base += len(seen)
 a = np.array(P); assert np.abs(a[:, :3]).max() < 32767, np.abs(a[:, :3]).max(0) / 1500; assert len(P) < 65536
-b = np.zeros((len(P), 16), 'u1'); b[:, :6] = a[:, :3].astype('<i2').view('u1').reshape(-1, 6); b[:, 8:12] = np.clip(a[:, 3:5], 0, 65535).astype('<u2').view('u1').reshape(-1, 4); b[:, 12:15] = a[:, 5:8].astype('i1').view('u1'); b[:, 6:8] = a[:, 8:10]
+b = np.zeros((len(P), 16), 'u1'); b[:, :6] = a[:, :3].astype('<i2').view('u1').reshape(-1, 6); b[:, 8:12] = np.clip(a[:, 3:5], 0, 65535).astype('<u2').view('u1').reshape(-1, 4); b[:, 12:15] = a[:, 5:8].astype('i1').view('u1'); b[:, 6:8] = a[:, 8:10]; b[:, 15] = a[:, 10]
 b.tofile(S + 'new.pts'); np.array(F, '<u2').tofile(S + 'new.idx'); json.dump({'parts': out, 'fire': [TX + FX, TY + FY, round(1.45 + fz, 2)]}, open(S + 'new.json', 'w')); print(len(P), 'points', len(F) // 3, 'tris', out, fz)

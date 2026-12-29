@@ -71,10 +71,10 @@ const PLANT_F = `precision highp float;varying vec2 uv;varying vec4 f;varying ve
 void main(){if(mirror>0.&&hgt<0.)discard;vec4 c=pair(one,two,uv,g);if(c.a<.03)discard;c*=tree>.5?1.:smoothstep(0.,.06,low)*smoothstep(-.04,.10,hgt);c.rgb*=shade*mix(tree>.5?.42:.62,1.,smoothstep(0.,.55,low));c.rgb=c.rgb*(1.+2.2*lamp)+lamp*c.a*.045;c.rgb=mix(c.rgb,f.rgb*c.a,f.a);gl_FragColor=c;}`;
 
 // Boat, lanterns, houses: shapes with recorded light, turned and rocked by the page.
-const BODY_V = `${SEE}attribute vec3 p;attribute vec2 k;attribute vec2 a;attribute vec3 n;uniform mat3 rot,was;uniform vec3 at,sunward;uniform float unit,t,swing,mirror,boat,shine;varying vec2 uv,kk;varying float up,lit;varying vec3 w,nn;
-void main(){vec3 q=p*unit;if(boat>0.){float s=swing*k.x,c=cos(s);s=sin(s);vec2 m=q.xy-vec2(0.,${MAST});q.xy=vec2(m.x*c-m.y*s,m.x*s+m.y*c)+vec2(0.,${MAST});
-if(k.y>.495){float g=(k.y-.5)*2.;q.y+=g*.16*sin(t*6.5-g*6.);q.z+=g*.05*sin(t*5.1-g*4.);}else q+=n*k.y*(.11*sin(t*1.9+q.z*1.3)+.05*sin(t*4.3-q.z*2.1+q.x*2.));}
-kk=k*shine;vec3 o=rot*q+at;up=o.z;w=o;nn=rot*n;lit=dot(nn,sunward)-dot(was*n,sunward);if(mirror>0.)o.z=-o.z;uv=a;gl_Position=see(o);}`;
+const BODY_V = `${SEE}attribute vec3 p;attribute vec2 k;attribute vec2 a;attribute vec4 n;uniform mat3 rot,was;uniform vec3 at,sunward;uniform vec4 axles;uniform float unit,t,swing,mirror,boat,shine;varying vec2 uv,kk;varying float up,lit;varying vec3 w,nn;
+void main(){vec3 q=p*unit,side=n.xyz;if(n.w>.006){float c=cos(axles.w),s=sin(axles.w);mat2 r=mat2(c,-s,s,c);vec2 o=vec2(n.w>.014?axles.y:axles.x,axles.z);q.yz=r*(q.yz-o)+o;side.yz=r*side.yz;}if(boat>0.){float s=swing*k.x,c=cos(s);s=sin(s);vec2 m=q.xy-vec2(0.,${MAST});q.xy=vec2(m.x*c-m.y*s,m.x*s+m.y*c)+vec2(0.,${MAST});
+if(k.y>.495){float g=(k.y-.5)*2.;q.y+=g*.16*sin(t*6.5-g*6.);q.z+=g*.05*sin(t*5.1-g*4.);}else q+=side*k.y*(.11*sin(t*1.9+q.z*1.3)+.05*sin(t*4.3-q.z*2.1+q.x*2.));}
+kk=k*shine;vec3 o=rot*q+at;up=o.z;w=o;nn=rot*side;lit=dot(nn,sunward)-dot(was*side,sunward);if(mirror>0.)o.z=-o.z;uv=a;gl_Position=see(o);}`;
 const BODY_F = `precision highp float;uniform vec3 tint,sunC,sunDir;uniform float sunK;varying vec2 uv,kk;varying float up,lit;varying vec3 w,nn;uniform vec3 eye;uniform sampler2D one,two;uniform float g,t,afloat,mirror,calm;${HAZE}${PAIR}
 void main(){float h=up;if(afloat>0.){h-=.035*sin(w.x*3.1+t*1.7)+.028*sin(w.y*4.3-t*2.1+w.x);if(h<0.)discard;}else if(mirror>0.&&up<0.)discard;vec3 c=pair(one,two,uv,g).rgb;c*=mix(vec3(1.),vec3(.74,.70,.68),calm*smoothstep(.2,.5,c.g-c.r));c*=1.+clamp(lit,-.7,.9)*mix(.55,.45,g);
 if(kk.y>0.){c*=mix(vec3(1.),tint,kk.x);vec3 v=normalize(w-eye),n=normalize(nn);n=dot(n,v)>0.?-n:n;vec3 r=reflect(v,n);float f=.045+.955*pow(1.-max(0.,dot(-v,n)),5.);
@@ -180,6 +180,7 @@ const PLACES = [{ like: 'house', x: -29, y: 122, z: 1.6 }, { like: 'yard' }, { l
 const FIRE = [16, 160.5, 1.33]; // the camp fire
 // Traffic: each car runs on by itself, up the river on the right, down it on the left. [kind, colour, direction, where it starts]
 const CARS = [['sedan', [.82, .10, .08], 1, 92], ['suv', [.92, .93, .95], 1, 214], ['pickup', [.16, .22, .30], 1, 352], ['sedan', [.42, .45, .49], 1, 470], ['suv', [.13, .15, .18], -1, 158], ['sedan', [.93, .92, .89], -1, 262], ['pickup', [.60, .13, .09], -1, 400], ['suv', [.20, .33, .52], -1, 515]];
+const ROLL = .40; // the most a wheel turns from one picture to the next: past half the way to the next spoke it would seem to run backwards
 const LANE = 1.68, PACE = 9.5, ROAD = [-46, 530]; // metres from the middle, metres a second, the stretch they run on
 // Lights that fall on the banks and the water around them.
 // x, y, height, strength, colour, how wide the glow is, whether it flickers
@@ -242,6 +243,7 @@ export async function openValley(canvas) {
   ready.catch(() => {});
 
   const bind = (pr, list) => { gl.useProgram(pr.p); list.forEach(([n, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(pr.u(n), i); }); };
+  const rolls = CARS.map(() => 0); // how far each car's wheels have turned
   let clock = 0, seenAt = null; // the traffic's own time: it stands while nothing is drawn, so cars never jump
   let glass = null; // what the water mirrors, drawn at half size
   const mirrorOf = (W, H) => {
@@ -284,12 +286,12 @@ export async function openValley(canvas) {
       const pose = turned(yaw, .022 * Math.sin(now * 1.25 + .7) + .012 * Math.sin(now * 2.1) + .03 * quick, .045 + .038 * Math.sin(now * .95) + .02 * Math.sin(now * 1.63 + 2) + .07 * quick);
       const spot = [bx + .12 * Math.sin(now * .37), by, .09 + .05 * Math.sin(now * 1.15)], stern = [0, 1, 2].map((i) => spot[i] + pose[i] * -.62 + pose[3 + i] * -2.86 + pose[6 + i] * 1.58);
       const flick = 1 + .16 * Math.sin(now * 9.1) * Math.sin(now * 5.3 + 1) + .10 * Math.sin(now * 15.7 + 2);
-      if (!s.still) { if (seenAt !== null) clock += clamp(s.now - seenAt, 0, .12); seenAt = s.now; }
+      if (!s.still) { const step = seenAt === null ? 0 : clamp(s.now - seenAt, 0, .12); clock += step; seenAt = s.now; CARS.forEach(([kind], i) => { rolls[i] = (rolls[i] + Math.min(ROLL, PACE * step / B.parts[kind].axles[2])) % (Math.PI * 2); }); }
       const onRoad = (y) => { const r = B.way; let a = 0, b = r.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (r[m][0] < y) a = m; else b = m; } const k = clamp((y - r[a][0]) / (r[b][0] - r[a][0])); return [lerp(r[a][1], r[b][1], k), lerp(r[a][2], r[b][2], k)]; };
       const traffic = CARS.map(([kind, tint, way_, from], i) => {
         const long = ROAD[1] - ROAD[0], y = ROAD[0] + (((from - ROAD[0] + way_ * (PACE * clock + 5 * Math.sin(clock * .11 + i * 2))) % long) + long) % long, [ra, za] = onRoad(y - 2), [rb, zb] = onRoad(y + 2);
         const m = Math.hypot(rb - ra, 4), ahead = [way_ * (rb - ra) / m, way_ * 4 / m], right = [ahead[1], -ahead[0]];
-        return { kind, tint, y, up: way_ > 0, ahead, right, at: [(ra + rb) / 2 + right[0] * LANE, y + right[1] * LANE, (za + zb) / 2 + .03], rot: turned(-Math.atan((rb - ra) / 4) + (way_ > 0 ? 0 : Math.PI), way_ * Math.atan((zb - za) / 4), 0) };
+        return { kind, tint, roll: rolls[i], y, up: way_ > 0, ahead, right, at: [(ra + rb) / 2 + right[0] * LANE, y + right[1] * LANE, (za + zb) / 2 + .03], rot: turned(-Math.atan((rb - ra) / 4) + (way_ > 0 ? 0 : Math.PI), way_ * Math.atan((zb - za) / 4), 0) };
       }).filter((c) => c.y > ey - 12 && c.y < ey + 360).sort((a, b) => a.y - b.y);
       const carsP = new Float32Array(20).fill(-900); traffic.slice(0, 5).forEach((c, i) => carsP.set([c.at[0], c.at[1], ...c.ahead], i * 4));
       const AMBER = [1, .60, .22], GREEN = [.19, .66, .44];
@@ -304,10 +306,11 @@ export async function openValley(canvas) {
         gl.uniform3f(pr.u('fogA'), ...both('fog')); gl.uniform3f(pr.u('fogS'), ...both('fogs')); gl.uniform1f(pr.u('fogK'), 1 / 1500); gl.uniform3f(pr.u('sunward'), ...sunward); gl.uniform4fv(pr.u('lampP[0]'), lampP); gl.uniform3fv(pr.u('lampC[0]'), lampC); gl.uniform4fv(pr.u('car[0]'), carsP); gl.uniform1f(pr.u('beamK'), .62 * lerp(1, .10, smooth(.2, .9, dawn)));
       };
       const flat = () => { gl.bindBuffer(gl.ARRAY_BUFFER, quad); attrs([[2, gl.FLOAT, false, 0]], 8); };
-      const body = (which, pics_, { rot, was, spot: o, unit, swing = 0, boat = 0, afloat = 0, calm = 0, from = 0, count, tint = null }, mirror) => {
+      const body = (which, pics_, { rot, was, spot: o, unit, swing = 0, boat = 0, afloat = 0, calm = 0, from = 0, count, tint = null, axles = null, roll = 0 }, mirror) => {
         bind(P.body, [['one', T[`${pics_}-night`]], ['two', T[`${pics_}-sun`] || T[`${pics_}-night`]]]); common(P.body, mirror);
-        gl.bindBuffer(gl.ARRAY_BUFFER, B[which]); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B[`${which}I`]); attrs([[3, gl.SHORT, false, 0], [2, gl.UNSIGNED_BYTE, true, 6], [2, gl.UNSIGNED_SHORT, true, 8], [3, gl.BYTE, true, 12]], 16);
+        gl.bindBuffer(gl.ARRAY_BUFFER, B[which]); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B[`${which}I`]); attrs([[3, gl.SHORT, false, 0], [2, gl.UNSIGNED_BYTE, true, 6], [2, gl.UNSIGNED_SHORT, true, 8], [4, gl.BYTE, true, 12]], 16);
         gl.uniformMatrix3fv(P.body.u('rot'), false, rot); gl.uniformMatrix3fv(P.body.u('was'), false, was || rot); gl.uniform3f(P.body.u('at'), ...o); gl.uniform1f(P.body.u('unit'), unit); gl.uniform1f(P.body.u('swing'), swing); gl.uniform1f(P.body.u('boat'), boat); gl.uniform1f(P.body.u('afloat'), afloat); gl.uniform1f(P.body.u('calm'), calm); gl.uniform1f(P.body.u('shine'), tint ? 1 : 0);
+        if (axles) gl.uniform4f(P.body.u('axles'), ...axles, roll);
         if (tint) { gl.uniform3f(P.body.u('tint'), ...tint); gl.uniform3f(P.body.u('sunC'), ...sunC); gl.uniform1f(P.body.u('sunK'), sunK); gl.uniform3f(P.body.u('sunDir'), 0, 1, sunE); }
         gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, from * 2);
       };
@@ -332,8 +335,8 @@ export async function openValley(canvas) {
         gl.uniform1f(P.back.u('mixt'), mixt); gl.uniform1f(P.back.u('stars'), .8 * (1 - smooth(0, .35, dawn))); gl.uniform1f(P.back.u('sunE'), sunE); gl.uniform1f(P.back.u('sunK'), sunK); gl.uniform3f(P.back.u('sunC'), ...sunC); gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
         bind(P.ground, [['grain', T.grain]]); common(P.ground, mirror); for (const n of ['grass', 'dry', 'duff', 'dirt', 'stones']) gl.uniform3f(P.ground.u(n), ...both(n));
         gl.bindBuffer(gl.ARRAY_BUFFER, B.ground); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.groundI); attrs([[3, gl.FLOAT, false, 0], [3, gl.FLOAT, false, 12], [2, gl.UNSIGNED_BYTE, true, 24]], 28); gl.drawElements(gl.TRIANGLES, B.groundN, gl.UNSIGNED_SHORT, 0);
-        for (const q of PLACES) { const b = B.parts[q.like], y = q.y ?? b.at[1]; if (y > ey - 14) body(b.set, b.set, { rot: turned(q.turn || 0, 0, 0), spot: [q.x ?? b.at[0], y, q.z ?? b.at[2]], unit: 1 / 1500, from: b.from, count: b.count, tint: q.tint }, mirror); }
-        if (!mirror) for (const c of traffic) if (c.y > ey + 2) { const b = B.parts[c.kind]; body('harbour', 'harbour', { rot: c.rot, was: turned(0, 0, 0), spot: c.at, unit: 1 / 1500, from: b.from, count: b.count, tint: c.tint }, mirror); }
+        for (const q of PLACES) { const b = B.parts[q.like], y = q.y ?? b.at[1]; if (y > ey - 14) body(b.set, b.set, { rot: turned(q.turn || 0, 0, 0), spot: [q.x ?? b.at[0], y, q.z ?? b.at[2]], unit: 1 / 1500, from: b.from, count: b.count, tint: q.tint, axles: b.axles }, mirror); }
+        if (!mirror) for (const c of traffic) if (c.y > ey + 2) { const b = B.parts[c.kind]; body('harbour', 'harbour', { rot: c.rot, was: turned(0, 0, 0), spot: c.at, unit: 1 / 1500, from: b.from, count: b.count, tint: c.tint, axles: b.axles, roll: c.roll }, mirror); }
         if (!mirror) {
           bind(P.road, [['grain', T.grain]]); common(P.road, false); for (const n of ['tar', 'line', 'mark', 'dirt']) gl.uniform3f(P.road.u(n), ...both(n));
           gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindBuffer(gl.ARRAY_BUFFER, B.road); attrs([[3, gl.FLOAT, false, 0], [2, gl.FLOAT, false, 12]], 20); gl.drawArrays(gl.TRIANGLE_STRIP, 0, B.roadN); gl.disable(gl.BLEND);
