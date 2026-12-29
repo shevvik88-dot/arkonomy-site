@@ -56,12 +56,14 @@ const canvas = $('river'), signs = $('signs'), range = $('range');
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const ease = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
-const REST_AFTER_MS = 8000; // the water rests a little after the last touch
-const GLIDE_MS = 170, LATE_MS = 45; // frames this far apart → a smaller picture
-const STUCK_MS = 110; // this far apart → no moving water at all: the boat goes straight to its day
+const REST_AFTER_MS = 2500; // the water rests soon after the slider is let go; it never moves while figures are typed
+const GLIDE_MS = 90, SNAP_MS = 200; // how closely the boat follows the finger; how it settles on a day
+const TYPED_MS = 250; // the river takes in a new figure once the typing pauses
+// Frames this far apart while sailing → a smaller picture, step by step. The boat never jumps for it.
+const LATE_MS = 38, RATIOS = [1.5, 1, .7];
 // A big bill is a big lantern, as on the home page.
 const lampSize = (amount) => .72 + .70 * clamp((Math.log10(Math.max(1, amount)) - 1) / 2.4);
-let valley = null, path, lamps = [], names = [], payday, horizon = .56, day = 0, x = 0, speed = 0, raf = 0, painted = 0, late = 0, drawn = 0, lag = 0, small = false, calm = still, awake = 0, seen = true;
+let valley = null, path, lamps = [], names = [], payday, horizon = .56, day = 0, aim = 0, x = 0, speed = 0, raf = 0, painted = 0, late = 0, sailed = 0, level = 0, awake = 0, seen = true, held = false, typing = 0;
 const sign = (cls, text) => { const s = el('span', { className: cls, textContent: text }); signs.append(s); return s; };
 const put = (s, at) => { s.style.opacity = at ? 1 : 0; if (at) s.style.transform = `translate(${at[0].toFixed(1)}px,${at[1].toFixed(1)}px)`; };
 function setRiver() {
@@ -80,18 +82,17 @@ function frame(now) {
   raf = 0;
   const w = canvas.clientWidth, h = canvas.clientHeight;
   if (!valley || !path || !w || !h || document.hidden) return;
-  const target = day / path.days, moving = Math.abs(target - x) > .0008, gap = now - painted, due = gap > (moving ? 12 : 31);
+  const target = aim / path.days, moving = Math.abs(target - x) > .0008, gap = now - painted, due = gap > (moving || held ? 7 : 31);
   if (due) {
     painted = now;
     const before = x;
-    x = moving && !calm ? x + (target - x) * (1 - Math.exp(-Math.min(60, gap) / GLIDE_MS)) : target;
+    x = moving && !still ? x + (target - x) * (1 - Math.exp(-Math.min(120, gap) / (held ? GLIDE_MS : SNAP_MS))) : target;
     speed += (clamp(Math.abs(x - before) * 1400 / clamp(gap, 8, 60)) - speed) * .12;
-    if (moving && gap < 200) late += (gap - late) * .1;
-    if (gap < 2000) lag += (gap - lag) * .25;
-    if (++drawn > 14 && late > LATE_MS) small = true;
-    if (drawn > 6 && lag > STUCK_MS) calm = small = true;
+    // Only frames in a row while sailing count: a pause or the loading is not a slow phone.
+    if (!moving) sailed = 0;
+    else if (++sailed > 2) { late += (Math.min(gap, 200) - late) * .1; if (sailed > 20 && late > LATE_MS && level < RATIOS.length - 1) { level++; sailed = late = 0; } }
     lamps.forEach((l) => { l.paid = x * path.days >= l.day - .12; });
-    const at = valley.draw({ w, h, ratio: small ? 1 : Math.min(1.75, devicePixelRatio || 1), p: x, dawn: ease(.1, .97, x), now: now / 1000, still, focusX: .5, horizon, zoom: 1, speed, lamps });
+    const at = valley.draw({ w, h, ratio: Math.min(RATIOS[level], devicePixelRatio || 1), p: x, dawn: ease(.1, .97, x), now: now / 1000, still, focusX: .5, horizon, zoom: 1, speed, lamps });
     if (at) {
       canvas.classList.add('on');
       const first = lamps.findIndex((l) => !l.paid), from = first < 0 ? lamps.length : first;
@@ -103,18 +104,22 @@ function frame(now) {
       put(payday, laid.some((o) => o.at && Math.abs(o.at[1] - spot[1]) < 32 && o.at[0] < spot[0] + wide + 6 && o.at[0] + o.el.offsetWidth > spot[0] - 6) ? null : spot);
     }
   }
-  if (!due || Math.abs(target - x) > .0008 || (!calm && seen && now < awake)) next();
+  if (!due || held || Math.abs(target - x) > .0008 || (!still && seen && now < awake)) next();
 }
 function next() { if (!raf && valley) raf = requestAnimationFrame(frame); }
 function wake() { awake = performance.now() + REST_AFTER_MS; next(); }
 function load() {
   if (navigator.connection?.saveData) return;
-  openValley(canvas).then((v) => { valley = v; if (v) { v.changed = wake; wake(); } }).catch(() => {});
+  // Setting the scene up takes the phone a moment: not under someone's typing.
+  if (document.activeElement?.matches('input:not([type=range])')) { setTimeout(load, 1500); return; }
+  openValley(canvas).then((v) => { valley = v; if (v) { v.changed = next; next(); } }).catch(() => {});
 }
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); valley = null; canvas.classList.remove('on'); signs.replaceChildren(); });
 
+// The boat follows the finger between the days; the words name the nearest one.
 function showDay(n) {
   day = Math.max(0, Math.min(path.days, Math.round(n)));
+  aim = held ? n : day;
   if (range.step === '1') range.value = day;
   const left = path.balanceAt(day), date = short(path.dateAt(day)), out = $('day');
   const due = path.bills.filter((b) => b.day === day).map((b) => `${b.name} ${money(b.amount)}`).join(', ');
@@ -126,7 +131,7 @@ function showDay(n) {
   out.replaceChildren(main, el('span', { textContent: more }));
   out.classList.toggle('bad', left < 0);
   range.setAttribute('aria-valuetext', `${main}, ${more}`);
-  wake();
+  next();
 }
 
 // ── the answer ──
@@ -163,10 +168,10 @@ function render() {
   $('rows').replaceChildren(...rows.map(([k, v, sum]) => el('div', { className: sum ? 'sum' : '' }, el('dt', { textContent: k }), el('dd', { textContent: v }))));
 
   path = paydayPath(plan, { today });
-  setRiver();
   range.max = path.days;
   showDay(Math.min(day, path.days));
-  fit();
+  clearTimeout(typing);
+  if (names.length || payday) typing = setTimeout(() => { setRiver(); fit(); }, TYPED_MS); else { setRiver(); fit(); }
 
   $('mini-number').textContent = ok ? money(plan.dailySafe) : $('amount').textContent;
   $('mini-text').textContent = ok ? `a day until ${until}` : '';
@@ -243,8 +248,8 @@ $('form').addEventListener('submit', (e) => { e.preventDefault(); if (mine) $('r
 function drag(box, dayAt) {
   let from = null;
   const move = (e) => { if (from && e.isPrimary) { const v = Math.max(0, Math.min(path.days, dayAt(e, from))); if (box === $('slide')) { range.step = 'any'; range.value = v; } showDay(v); } };
-  const end = () => { from = null; range.step = '1'; range.value = day; };
-  box.addEventListener('pointerdown', (e) => { if (!e.isPrimary || e.button > 0) return; from = { x: e.clientX, day }; try { box.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } if (box === $('slide')) move(e); });
+  const end = () => { from = null; held = false; range.step = '1'; showDay(day); wake(); };
+  box.addEventListener('pointerdown', (e) => { if (!e.isPrimary || e.button > 0) return; from = { x: e.clientX, day }; held = true; try { box.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } if (box === $('slide')) move(e); });
   box.addEventListener('pointermove', move);
   box.addEventListener('pointerup', end);
   box.addEventListener('pointercancel', () => { const back = from?.day; end(); if (back != null) showDay(back); });
@@ -253,13 +258,13 @@ const THUMB = 12;
 drag($('slide'), (e) => { const b = $('slide').getBoundingClientRect(); return (e.clientX - b.left - THUMB) / (b.width - 2 * THUMB) * path.days; });
 drag($('scene'), (e, from) => from.day + (e.clientX - from.x) / $('scene').clientWidth * path.days);
 $('slide').addEventListener('click', () => range.focus({ preventScroll: true }));
-range.addEventListener('input', () => { if (range.step === '1') showDay(Number(range.value)); });
+range.addEventListener('input', () => { if (range.step === '1') { showDay(Number(range.value)); wake(); } });
 
 // On a phone the number stays in sight while the bills are typed in.
 function peek() { $('mini').classList.toggle('on', mine && !seen); }
-if (window.IntersectionObserver) new IntersectionObserver(([e]) => { seen = e.isIntersecting; peek(); if (seen) wake(); }, { rootMargin: '-120px 0px 0px' }).observe($('scene'));
+if (window.IntersectionObserver) new IntersectionObserver(([e]) => { seen = e.isIntersecting; peek(); if (seen) next(); }, { rootMargin: '-120px 0px 0px' }).observe($('scene'));
 if (window.ResizeObserver) new ResizeObserver(fit).observe(canvas);
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (ymd(today) !== ymd(new Date())) { today = new Date(); drawPaydays(); drawBills(); render(); } else wake(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (ymd(today) !== ymd(new Date())) { today = new Date(); drawPaydays(); drawBills(); render(); } else next(); });
 document.fonts?.ready.then(fit);
 
 drawPaydays(); drawBills(); render();
