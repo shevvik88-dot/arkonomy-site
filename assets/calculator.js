@@ -3,7 +3,7 @@
 // money here. Figures stay in this page: nothing is sent or saved.
 import { CUSHION, MAX_PAYDAY_DAYS, daysUntil, likelyPaydays, startPlan, typedAmount, ymd } from './start-plan.js';
 import { paydayPath } from './payday-path.js';
-import { layNames, openValley } from './valley.js';
+import { layGoal, layNames, openValley } from './valley.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -23,6 +23,7 @@ const KINDS = [
   { id: 'subs', name: 'Subscriptions', place: 'cinema', at: .2 },
   { id: 'other', name: 'Other', place: 'jetty', at: .5 },
 ];
+const THUMB = 12; // half a slider thumb: its centre stops this far from the ends of the line
 const kind = (id) => KINDS.find((k) => k.id === id);
 
 // "1,480", "$1480.50" and "1480,50" are amounts; anything else is null.
@@ -61,21 +62,29 @@ const GLIDE_MS = 90, SNAP_MS = 200; // how closely the boat follows the finger; 
 const TYPED_MS = 250; // the river takes in a new figure once the typing pauses
 // Frames this far apart while sailing (or at rest, where 30 a second is enough) → a smaller picture, step by step. The boat never jumps for it.
 const LATE_MS = 38, LATE_AT_REST_MS = 60, RATIOS = [1.5, 1, .7];
-// A big bill is a big lantern, as on the home page.
+// A big bill is a big lantern, as on the home page. Far ones are drawn larger
+// than life, so the bills ahead are in sight from today (the same in the app).
 const lampSize = (amount) => .72 + .70 * clamp((Math.log10(Math.max(1, amount)) - 1) / 2.4);
-let valley = null, path, lamps = [], names = [], payday, horizon = .56, day = 0, aim = 0, x = 0, speed = 0, raf = 0, painted = 0, late = 0, sailed = 0, idle = 0, level = 0, awake = 0, seen = true, held = false, typing = 0;
+const farther = (way) => 1 + 1.5 * ease(.08, .7, way);
+let valley = null, path, lamps = [], names = [], dots = [], payday, horizon = .56, under = 0, day = 0, aim = 0, x = 0, speed = 0, raf = 0, painted = 0, late = 0, sailed = 0, idle = 0, level = 0, awake = 0, seen = true, held = false, typing = 0;
 const sign = (cls, text) => { const s = el('span', { className: cls, textContent: text }); signs.append(s); return s; };
 const put = (s, at) => { s.style.opacity = at ? 1 : 0; if (at) s.style.transform = `translate(${at[0].toFixed(1)}px,${at[1].toFixed(1)}px)`; };
 function setRiver() {
   signs.replaceChildren();
-  lamps = path.bills.map((b, i) => ({ day: b.day, p: b.day / path.days, side: i % 2 ? 1 : -1, size: lampSize(b.amount), paid: false }));
-  names = path.bills.map((b) => sign('sign', `${b.name} ${money(b.amount)}`));
+  lamps = path.bills.map((b, i) => ({ day: b.day, p: b.day / path.days, side: i % 2 ? 1 : -1, base: lampSize(b.amount), short: b.after < 0, passed: false, paid: false }));
+  names = path.bills.map((b) => sign(b.after < 0 ? 'sign short' : 'sign', `${b.name} ${money(b.amount)}`));
   payday = sign('sign sign-payday', `Payday +${money(path.payday.amount)}`);
+  // A dot on the line for every day with a bill; it gives way to the thumb.
+  dots.forEach((d) => d.at.remove());
+  dots = [...new Set(path.bills.map((b) => b.day))].map((n) => { const at = el('i', { className: 'dot' }); at.style.left = `calc(${THUMB}px + (100% - ${2 * THUMB}px) * ${n / path.days})`; $('slide').append(at); return { at, day: n, short: path.bills.some((b) => b.day === n && b.after < 0) }; });
+  setDots(day);
 }
+function setDots(n) { dots.forEach((d) => { d.at.className = `dot${d.short ? ' short' : day > 0 && d.day <= day ? ' paid' : ''}${Math.abs(n - d.day) / path.days < .035 ? ' under' : ''}`; }); }
 // The far bank starts under the words, however many lines those take, and the boat stays in the picture.
 function fit() {
   const a = $('answer'), w = canvas.clientWidth, h = Math.max(1, canvas.clientHeight), wide = ease(.85, 1.25, w / h);
-  horizon = clamp((a.offsetTop + a.offsetHeight + 34) / h, .5, .73 - .13 * wide);
+  under = a.offsetTop + a.offsetHeight + 2;
+  horizon = clamp((under + 32) / h, .5, .73 - .13 * wide);
   next();
 }
 function frame(now) {
@@ -93,17 +102,16 @@ function frame(now) {
     if (row === 1) late = 0;
     if (row > 2) late += (Math.min(gap, 200) - late) * .1;
     if (row > 20 && late > limit) { if (level < RATIOS.length - 1) level++; else if (!moving) awake = 0; sailed = idle = 0; } // the smallest picture is still too much: rest
-    lamps.forEach((l) => { l.paid = x * path.days >= l.day - .12; });
+    lamps.forEach((l) => { l.passed = x * path.days >= l.day - .12; l.paid = l.passed && !l.short; l.size = l.base * farther(l.p - x); });
     const at = valley.draw({ w, h, ratio: Math.min(RATIOS[level], devicePixelRatio || 1), p: x, dawn: ease(.1, .97, x), now: now / 1000, still, focusX: .5, horizon, zoom: 1, speed, lamps });
     if (at) {
       canvas.classList.add('on');
-      const first = lamps.findIndex((l) => !l.paid), from = first < 0 ? lamps.length : first;
-      const items = [from, from + 1, from - 1].filter((i) => names[i] && (i >= from || x * path.days - lamps[i].day < 1.1)).map((i) => ({ el: names[i], a: at.lamps[i], high: 28, must: i === from }));
-      const top = horizon * h - 34, laid = layNames(items, at.boat, w);
-      names.forEach((n, i) => { const it = laid.find((o) => o.el === n); if (!it) n.spot = -1; n.classList.toggle('paid', lamps[i].paid); put(n, it?.at && it.at[1] > top && it.at[1] < h - 32 ? it.at : null); });
-      // The payday sign gives way to a bill's name.
-      const wide = payday.offsetWidth, spot = [clamp(at.payday.x - wide / 2, 8, w - wide - 8), Math.max(top, at.payday.y - 34)];
-      put(payday, laid.some((o) => o.at && Math.abs(o.at[1] - spot[1]) < 32 && o.at[0] < spot[0] + wide + 6 && o.at[0] + o.el.offsetWidth > spot[0] - 6) ? null : spot);
+      const first = lamps.findIndex((l) => !l.passed), from = first < 0 ? lamps.length : first;
+      const items = [from, from + 1, from + 2, from - 1].filter((i) => names[i] && (i >= from || x * path.days - lamps[i].day < 1.1)).map((i) => ({ el: names[i], a: at.lamps[i], high: 28, must: i === from }));
+      const top = under, laid = layNames(items, at.boat, w);
+      const seen = (it) => (it?.at && it.at[1] > top && it.at[1] < h - 32 ? it.at : null);
+      put(payday, layGoal(payday, at.payday, laid, { top, floor: h - 32, high: 28, width: w, still }));
+      names.forEach((n, i) => { const it = laid.find((o) => o.el === n); if (!it) n.spot = -1; n.classList.toggle('paid', lamps[i].paid); put(n, seen(it)); });
     }
   }
   if (!due || held || Math.abs(target - x) > .0008 || (!still && seen && now < awake)) next();
@@ -126,6 +134,7 @@ function showDay(n) {
   day = Math.max(0, Math.min(path.days, Math.round(n)));
   aim = held ? n : day;
   if (range.step === '1') range.value = day;
+  setDots(held ? n : day);
   const left = path.balanceAt(day), date = short(path.dateAt(day)), out = $('day');
   const due = path.bills.filter((b) => b.day === day).map((b) => `${b.name} ${money(b.amount)}`).join(', ');
   const landed = day >= path.days && left >= 0;
@@ -259,7 +268,6 @@ function drag(box, dayAt) {
   box.addEventListener('pointerup', end);
   box.addEventListener('pointercancel', () => { const back = from?.day; end(); if (back != null) showDay(back); });
 }
-const THUMB = 12;
 drag($('slide'), (e) => { const b = $('slide').getBoundingClientRect(); return (e.clientX - b.left - THUMB) / (b.width - 2 * THUMB) * path.days; });
 drag($('scene'), (e, from) => from.day + (e.clientX - from.x) / $('scene').clientWidth * path.days);
 $('slide').addEventListener('click', () => range.focus({ preventScroll: true }));

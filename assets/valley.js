@@ -196,6 +196,27 @@ export function layNames(items, boat, width) {
   return items;
 }
 
+// Payday is always named. Its sign rises over the bills' names; where there is
+// no room above, the names further away give way and it stands beside the nearest.
+export function layGoal(el, goal, names, { top, floor, high, width, still }) {
+  const wide = el.offsetWidth, last = Math.max(8, width - wide - 8), home = Math.max(8, Math.min(last, goal.x - wide / 2)), low = Math.max(top, goal.y - 34);
+  const inWay = (x, y) => names.filter(({ el: n, at }) => at && at[1] > top && at[1] < floor && Math.abs(at[1] - y) < high + 3 && at[0] < x + wide + 6 && at[0] + n.offsetWidth > x - 6);
+  const clear = (x, y) => inWay(x, y).forEach((it) => { if (it !== names[0]) it.at = null; });
+  let x = home, y = low;
+  for (let n = 0; n < 4 && inWay(x, y).length; n++) y = Math.min(...inWay(x, y).map((it) => it.at[1])) - high - 4;
+  if (y < top) {
+    y = low; clear(x, y);
+    if (inWay(x, y).length) {
+      const [left] = names[0].at, beside = [left + names[0].el.offsetWidth + 8, left - wide - 8].filter((v) => v >= 8 && v <= last).sort((a, b) => Math.abs(a - home) - Math.abs(b - home));
+      if (!beside.length) { el.off = null; return null; }
+      x = beside[0]; clear(x, y);
+    }
+  }
+  const to = [x - home, y - low], from = !still && el.off || to;
+  el.off = [from[0] + (to[0] - from[0]) * .16, from[1] + (to[1] - from[1]) * .16];
+  return [home + el.off[0], low + el.off[1]];
+}
+
 // Where the buildings of the set stand; `like` reuses a building in another place.
 const PLACES = [{ like: 'house', x: -29, y: 122, z: 1.6 }, { like: 'yard' }, { like: 'tent' }, { like: 'pier' }, { like: 'town' }, { like: 'light' }, { like: 'house', x: 27, y: 240, z: 1.6, turn: -.98 },
   { like: 'pickup', x: -23.2, y: 111.2, z: 1.5, turn: .75, tint: [.20, .27, .36] }, { like: 'sedan', x: -34.5, y: 308.6, z: 1.42, turn: -1.1, tint: [.62, .60, .56] }];
