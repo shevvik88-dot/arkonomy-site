@@ -123,23 +123,45 @@ const turned = (yaw, pitch, roll) => { // z · x · y, by columns
   const [a, b, c, d, e, f] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch), Math.cos(roll), Math.sin(roll)];
   return [a * e - b * d * f, b * e + a * d * f, -c * f, -b * c, a * c, d, a * f + b * d * e, b * f - a * d * e, c * e];
 };
-const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+// Shapes come as text (tools/valley/squeeze.py): columns of numbers in base 90, one plane of digits after another,
+// each number the difference from the one before. A column without a step holds plain counts.
+export function columns({ cols, text }) {
+  let at = 0;
+  return cols.map(([n, planes, step, first]) => {
+    const v = new Int32Array(n);
+    for (let p = 0, k = 1; p < planes; p++, k *= 90) for (let i = 0; i < n; i++) { const c = text.charCodeAt(at++) - 35; v[i] += (c - (c > 4) - (c > 57)) * k; }
+    if (step) for (let i = 0, q = 0; i < n; i++) { q += v[i] & 1 ? -(v[i] + 1) / 2 : v[i] / 2; v[i] = q * step + first; }
+    return v;
+  });
+}
+
+// A shape for the body shader: 16 bytes a point; a face asks for a new point (0) or for one so many back.
+export function solid(m) {
+  const [ask, x, y, z, k, l, u, v, a, b, c, w] = columns(m), n = x.length, points = new ArrayBuffer(n * 16), d = new DataView(points), faces = new Uint16Array(ask.length);
+  for (let i = 0; i < n; i++) { const o = i * 16; [x, y, z].forEach((q, j) => d.setInt16(o + j * 2, q[i], true)); d.setUint16(o + 8, u[i], true); d.setUint16(o + 10, v[i], true); d.setUint8(o + 6, k[i]); d.setUint8(o + 7, l[i]); [a, b, c, w].forEach((q, j) => d.setInt8(o + 12 + j, q[i])); }
+  for (let i = 0, top = 0; i < faces.length; i++) { faces[i] = top - ask[i]; if (!ask[i]) top++; }
+  return { points, faces };
+}
 
 function program(gl, vs, fs, slots) {
-  const make = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s)); return s; };
-  const p = gl.createProgram();
-  gl.attachShader(p, make(gl.VERTEX_SHADER, vs)); gl.attachShader(p, make(gl.FRAGMENT_SHADER, fs)); slots.forEach((n, i) => gl.bindAttribLocation(p, i, n)); gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'shader');
-  const at = {};
-  return { p, u: (n) => (n in at ? at[n] : (at[n] = gl.getUniformLocation(p, n))) };
+  const make = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const p = gl.createProgram(), parts = [make(gl.VERTEX_SHADER, vs), make(gl.FRAGMENT_SHADER, fs)];
+  parts.forEach((q) => gl.attachShader(p, q)); slots.forEach((n, i) => gl.bindAttribLocation(p, i, n)); gl.linkProgram(p);
+  const at = {}; // asked only once the pictures are here: until then the phone builds them all side by side
+  const check = () => { if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(parts.map((q) => gl.getShaderInfoLog(q)).join('') || gl.getProgramInfoLog(p) || 'shader'); };
+  return { p, check, u: (n) => (n in at ? at[n] : (at[n] = gl.getUniformLocation(p, n))) };
 }
-const picture = (name) => new Promise((ok, no) => { const i = new Image(); i.decoding = 'async'; i.onload = () => ok(i); i.onerror = () => no(new Error(name)); i.src = `${V}${name}.webp`; });
+const load = (src) => new Promise((ok, no) => { const i = new Image(); i.decoding = 'async'; i.onload = () => ok(i); i.onerror = () => no(new Error(src.slice(0, 80))); i.src = src; });
+// AVIF is a good third smaller; a phone that cannot show this two-pixel one gets WebP.
+const kind = load('data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAHwAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAAgAAAAIAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAJ21kYXQSAAoIGAA2iAhoNCAyER7Hh4VZ3///4sAAAJA1jjw0').then((i) => (i.width === 2 ? 'avif' : 'webp'), () => 'webp');
+const picture = async (name) => load(`${V}${name}.${await kind}`);
 
 // Soft noise that repeats: its slopes for the water, its height for the ground.
 function ripples(n = 256) {
   const h = new Float32Array(n * n);
   for (const [cells, amp, seed] of [[8, 1, 1], [16, .6, 2], [32, .36, 3], [64, .2, 4]]) {
-    const r = (x, y) => { const v = Math.sin((x % cells) * 127.1 + (y % cells) * 311.7 + seed * 74.7) * 43758.5453; return v - Math.floor(v); };
+    const dots = new Float64Array(cells * cells); for (let y = 0; y < cells; y++) for (let x = 0; x < cells; x++) { const v = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453; dots[y * cells + x] = v - Math.floor(v); }
+    const r = (x, y) => dots[(y % cells) * cells + x % cells];
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const u = x / n * cells, v = y / n * cells, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, s = a * a * (3 - 2 * a), q = b * b * (3 - 2 * b);
       h[y * n + x] += amp * ((r(i, j) * (1 - s) + r(i + 1, j) * s) * (1 - q) + (r(i, j + 1) * (1 - s) + r(i + 1, j + 1) * s) * q);
@@ -172,6 +194,27 @@ export function layNames(items, boat, width) {
     it.at = [a.x + el.at[0], a.y + el.at[1]];
   }
   return items;
+}
+
+// Payday is always named. Its sign rises over the bills' names; where there is
+// no room above, the names further away give way and it stands beside the nearest.
+export function layGoal(el, goal, names, { top, floor, high, width, still }) {
+  const wide = el.offsetWidth, last = Math.max(8, width - wide - 8), home = Math.max(8, Math.min(last, goal.x - wide / 2)), low = Math.max(top, goal.y - 34);
+  const inWay = (x, y) => names.filter(({ el: n, at }) => at && at[1] > top && at[1] < floor && Math.abs(at[1] - y) < high + 3 && at[0] < x + wide + 6 && at[0] + n.offsetWidth > x - 6);
+  const clear = (x, y) => inWay(x, y).forEach((it) => { if (it !== names[0]) it.at = null; });
+  let x = home, y = low;
+  for (let n = 0; n < 4 && inWay(x, y).length; n++) y = Math.min(...inWay(x, y).map((it) => it.at[1])) - high - 4;
+  if (y < top) {
+    y = low; clear(x, y);
+    if (inWay(x, y).length) {
+      const [left] = names[0].at, beside = [left + names[0].el.offsetWidth + 8, left - wide - 8].filter((v) => v >= 8 && v <= last).sort((a, b) => Math.abs(a - home) - Math.abs(b - home));
+      if (!beside.length) { el.off = null; return null; }
+      x = beside[0]; clear(x, y);
+    }
+  }
+  const to = [x - home, y - low], from = !still && el.off || to;
+  el.off = [from[0] + (to[0] - from[0]) * .16, from[1] + (to[1] - from[1]) * .16];
+  return [home + el.off[0], low + el.off[1]];
 }
 
 // Where the buildings of the set stand; `like` reuses a building in another place.
@@ -212,34 +255,34 @@ export async function openValley(canvas) {
   async function shapes() {
     const [land, boat, props, harbour] = await Promise.all([import('./valley/land.js'), import('./valley/boat-shape.js'), import('./valley/props-shape.js'), import('./valley/harbour-shape.js')]);
     // banks
-    const g = new Int16Array(bytes(land.ground).buffer), paint = bytes(land.paint), rows = land.rows.length, cols = land.across, v = new ArrayBuffer(rows * cols * 28), f = new Float32Array(v), u8 = new Uint8Array(v);
-    const at = (j, i) => { const o = (j * cols + i) * 2; return [g[o] / 70, land.rows[j], g[o + 1] / 200]; };
+    const [gx, gz, paintA, paintB, ...grown] = columns(land), rows = land.rows.length, cols = land.across, v = new ArrayBuffer(rows * cols * 28), f = new Float32Array(v), u8 = new Uint8Array(v);
+    const at = (j, i) => { const o = i * rows + j; return [gx[o] / 70, land.rows[j], gz[o] / 200]; };
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const o = j * cols + i, a = at(j, i), l = at(j, Math.max(0, i - 1)), r = at(j, Math.min(cols - 1, i + 1)), d = at(Math.max(0, j - 1), i), e = at(Math.min(rows - 1, j + 1), i);
       const s = [r[0] - l[0], r[1] - l[1], r[2] - l[2]], q = [e[0] - d[0], e[1] - d[1], e[2] - d[2]], n = [s[1] * q[2] - s[2] * q[1], s[2] * q[0] - s[0] * q[2], s[0] * q[1] - s[1] * q[0]], m = Math.hypot(...n) || 1;
-      f.set([...a, n[0] / m, n[1] / m, n[2] / m], o * 7); u8[o * 28 + 24] = paint[o * 2]; u8[o * 28 + 25] = paint[o * 2 + 1];
+      f.set([...a, n[0] / m, n[1] / m, n[2] / m], o * 7); u8[o * 28 + 24] = paintA[i * rows + j]; u8[o * 28 + 25] = paintB[i * rows + j];
     }
     const ix = []; for (let j = rows - 2; j >= 0; j--) for (let i = 0; i < cols - 1; i++) { if (i === cols / 2 - 1) continue; const o = j * cols + i; ix.push(o, o + 1, o + cols, o + 1, o + cols + 1, o + cols); }
     B.ground = buffer(v); B.groundI = buffer(new Uint16Array(ix), gl.ELEMENT_ARRAY_BUFFER); B.groundN = ix.length;
     // what grows, far to near
-    const pl = bytes(land.plants), dv = new DataView(pl.buffer), n = pl.length / 10, pv = new ArrayBuffer(n * 48), pw = new DataView(pv), pi = new Uint16Array(n * 6); B.plantY = new Float32Array(n);
+    const [px, py, pz, ...look] = grown, n = px.length, pv = new ArrayBuffer(n * 48), pw = new DataView(pv), pi = new Uint16Array(n * 6); B.plantY = new Float32Array(n);
     for (let i = 0; i < n; i++) {
-      const o = i * 10; B.plantY[i] = dv.getInt16(o + 2, true) / 55;
-      for (let c = 0; c < 4; c++) { const w = (i * 4 + c) * 12; for (let b = 0; b < 6; b += 2) pw.setInt16(w + b, dv.getInt16(o + b, true), true); for (let b = 0; b < 4; b++) pw.setUint8(w + 6 + b, pl[o + 6 + b]); pw.setUint8(w + 10, c & 1); pw.setUint8(w + 11, c >> 1); }
+      B.plantY[i] = py[i] / 55;
+      for (let c = 0; c < 4; c++) { const w = (i * 4 + c) * 12; pw.setInt16(w, px[i], true); pw.setInt16(w + 2, py[i], true); pw.setInt16(w + 4, pz[i], true); for (let b = 0; b < 4; b++) pw.setUint8(w + 6 + b, look[b][i]); pw.setUint8(w + 10, c & 1); pw.setUint8(w + 11, c >> 1); }
       pi.set([0, 1, 2, 1, 3, 2].map((k) => i * 4 + k), i * 6);
     }
     // The water mirrors trees only: grass is lost in the ripples, and a phone has less to draw.
-    const tall = []; for (let i = 0; i < n; i++) if (pl[i * 10 + 6] < 6) tall.push(i);
+    const tall = []; for (let i = 0; i < n; i++) if (look[0][i] < 6) tall.push(i);
     const ti = new Uint16Array(tall.length * 6); tall.forEach((k, i) => ti.set(pi.subarray(k * 6, k * 6 + 6), i * 6));
     B.list = { all: { y: B.plantY, i: buffer(pi, gl.ELEMENT_ARRAY_BUFFER) }, trees: { y: Float32Array.from(tall, (k) => B.plantY[k]), i: buffer(ti, gl.ELEMENT_ARRAY_BUFFER) } };
     B.plants = buffer(pv);
-    for (const [k, m] of [['boat', boat], ['props', props], ['harbour', harbour]]) { const i = bytes(m.faces); B[k] = buffer(bytes(m.points)); B[`${k}I`] = buffer(i, gl.ELEMENT_ARRAY_BUFFER); B[`${k}N`] = i.length / 2; }
+    for (const [k, m] of [['boat', boat], ['props', props], ['harbour', harbour]]) { const { points, faces } = solid(m); B[k] = buffer(points); B[`${k}I`] = buffer(faces, gl.ELEMENT_ARRAY_BUFFER); B[`${k}N`] = faces.length; }
     B.parts = Object.fromEntries([['props', props], ['harbour', harbour]].flatMap(([set, m]) => Object.entries(m.parts).map(([k, v]) => [k, { ...v, set }])));
     // the road: a strip with soft sides
     const way = land.road, rv = []; way.forEach(([y, x, z], j) => { const [a, b] = [way[Math.max(0, j - 1)], way[Math.min(way.length - 1, j + 1)]], m = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (b[0] - a[0]) / m, ny = -(b[1] - a[1]) / m; for (const s of [-5, 5]) rv.push(x + nx * s, y + ny * s, z + .02, s, y); });
     B.road = buffer(new Float32Array(rv)); B.roadN = way.length * 2; B.way = way;
   }
-  const ready = Promise.all([shapes(), pics('night')]).then(() => { B.ready = true; api.changed?.(); Promise.all([pics('dawn'), pics('sun')]).then(() => { B.lit = true; api.changed?.(); }, () => {}); });
+  const ready = Promise.all([shapes(), pics('night')]).then(() => { Object.values(P).forEach((q) => q.check()); B.ready = true; api.changed?.(); Promise.all([pics('dawn'), pics('sun')]).then(() => { B.lit = true; api.changed?.(); }, () => {}); });
   ready.catch(() => {});
 
   const bind = (pr, list) => { gl.useProgram(pr.p); list.forEach(([n, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(pr.u(n), i); }); };
