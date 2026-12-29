@@ -136,13 +136,15 @@ function showDay(n) {
   if (range.step === '1') range.value = day;
   setDots(held ? n : day);
   const left = path.balanceAt(day), date = short(path.dateAt(day)), out = $('day');
-  const due = path.bills.filter((b) => b.day === day).map((b) => `${b.name} ${money(b.amount)}`).join(', ');
+  const paid = path.bills.filter((b) => b.day === day), due = paid.map((b) => `${b.name} ${money(b.amount)}`).join(', ');
   const landed = day >= path.days && left >= 0;
   const main = landed ? `${date} · payday, +${money(path.payday.amount)}` : `${day ? date : 'Today'} · ${left < 0 ? `${money(-left)} short` : `${money(left)} left`}`;
-  // Always two lines, so the slider stays where the finger is.
+  // One line, as in the app: what is left, and beside it what went out and what came in. A screen reader hears the whole sentence.
   const upcoming = path.bills.find((b) => b.day > day);
   const more = due ? `after ${due}` : landed ? 'Every bill is paid' : upcoming ? `next: ${upcoming.name} ${money(upcoming.amount)}, ${short(path.dateAt(upcoming.day))}` : `next: payday, ${short(path.dateAt(path.days))}`;
-  out.replaceChildren(main, el('span', { textContent: more }));
+  const whole = (n) => money(Math.abs(n) < 1 ? n : Math.round(n)), gone = paid.length ? `−${whole(paid.reduce((s, b) => s + b.amount, 0))}` : '';
+  out.replaceChildren(el('b', { textContent: landed ? `${date} · ${whole(left)}` : `${day ? date : 'Today'} · ${whole(Math.abs(left))} ${left < 0 ? 'short' : 'left'}` }), el('span', { textContent: landed ? '' : paid.map((b) => b.name).join(', ') }),
+    ...(gone ? [el('i', { textContent: gone })] : []), ...(landed ? [el('i', { className: 'in', textContent: `+${whole(path.payday.amount)}` })] : []));
   out.classList.toggle('bad', left < 0);
   range.setAttribute('aria-valuetext', `${main}, ${more}`);
   next();
