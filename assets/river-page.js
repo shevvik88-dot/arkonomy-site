@@ -1,8 +1,9 @@
-// The river behind the page: a sample two weeks from today to payday, drawn by
-// the app's own scene. The hero's scroll moves the ark; the bottom card says
-// the day and what is left. Without this file the page still reads normally.
+// The river behind the page: a sample two weeks from today to payday. The
+// hero's scroll sails the boat from tonight to the sunrise of payday, past one
+// lantern per bill; the bottom card says what a day may cost and what is left. Without this
+// file (or without WebGL) the page still reads normally over a still picture.
 import { paydayPath } from './payday-path.js';
-import { drawRiver, sceneOf } from './river-scene.js';
+import { layNames, openValley } from './valley.js';
 
 const DAYS = 14, DAILY = 63;
 const today = new Date();
@@ -14,32 +15,42 @@ const bill = (n, name, amount, kind = 'bill') => ({ kind, name, amount, date: is
 const obligations = [bill(2, 'Electric', 75), bill(4, 'Car payment', 389), bill(6, 'Rent', 1650), bill(8, 'Streaming', 15), bill(11, 'Credit card', 120, 'card_payment')];
 const path = paydayPath({ state: 'thin', balance: 3240, dailySafe: DAILY, leftAfter: 891, cycleEnd: iso(DAYS), nextPaycheck: { date: iso(DAYS), amount: 2600 }, obligations },
   { today, categoryOf: (name) => (name === 'Streaming' ? 'Subscriptions' : null) });
-const scene = sceneOf(path);
 
 const $ = (id) => document.getElementById(id);
-const canvas = $('river'), g = canvas.getContext('2d'), hero = document.querySelector('.hero'), last = document.querySelector('.final-cta'), stage = document.querySelector('.hero-stage');
-const text = $('hero-text'), trip = $('trip'), logo = new Image();
+const canvas = $('river'), hero = document.querySelector('.hero'), last = document.querySelector('.final-cta'), stage = document.querySelector('.hero-stage');
+const text = $('hero-text'), trip = $('trip'), signs = $('signs');
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v) => Math.max(0, Math.min(1, v));
-const view = { font: 'Inter, sans-serif', still, logo, sign: { bg: '#0b1426d9', gold: '#e8c97d', ink: '#0b1426', text: '#ffffff' },
-  label: (b) => `${b.name} ${usd(b.amount)}`, paydayLabel: `Payday +${usd(path.payday.amount)}` };
-let x = 0, cam = 0, raf = 0, painted = 0, ticked = 0, shownDay = -1, cost = 0, late = 0, drawn = 0, small = false, awakeUntil = 0;
-// The water moves while you scroll and a little after, then rests: no canvas
-// running for as long as the page is open.
-const REST_AFTER_MS = 6000;
-// Drawing one frame takes longer than this → a slow device: the water moves only with the scroll.
-const SLOW_MS = 9;
+const ease = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+// The river lives while it is in sight, and rests a minute after the last touch:
+// nothing runs for as long as the page is open.
+const REST_AFTER_MS = 60000;
 // Frames this far apart while scrolling → a smaller picture, for the rest of the visit.
 const LATE_MS = 40;
 // The boat and the camera glide after the scroll instead of copying its steps.
-const GLIDE_MS = 110;
+const GLIDE_MS = 140;
+const AHEAD = 2; // names on the next lanterns; the rest are only lights
+
+// A big bill is a big lantern: $15 and $1,650 should not look alike.
+const lampSize = (amount) => .72 + .70 * clamp((Math.log10(Math.max(1, amount)) - 1) / 2.4);
+const lamps = path.bills.map((b, i) => ({ day: b.day, p: b.day / DAYS, side: i % 2 ? 1 : -1, paid: false, size: lampSize(b.amount) }));
+const sign = (cls, words) => { const s = document.createElement('span'); s.className = cls; s.textContent = words; signs.append(s); return s; };
+const names = path.bills.map((b) => sign('sign', `${b.name} ${usd(b.amount)}`));
+const payday = sign('sign sign-payday', `Payday +${usd(path.payday.amount)}`);
+
+let valley = null, x = 0, raf = 0, painted = 0, late = 0, drawn = 0, small = false, awakeUntil = 0, shownDay = -1, speed = 0;
 
 // Heights are read when the layout changes, not on every frame. The scroll
 // length comes from the hero's own parts: innerHeight changes when a phone
 // folds its address bar away, and the picture would jump with it.
-let size;
+let size, opening;
 function measure() {
   size = { w: canvas.clientWidth, h: canvas.clientHeight, hero: hero.offsetHeight, screen: stage.offsetHeight, last: last.getBoundingClientRect().top + scrollY };
+  // The house stands left of the river, about half a screen height from it: the
+  // opening view moves right, then steps back, until the words do not cover it.
+  const edge = Math.max(...[...text.querySelectorAll('h1,.hero-copy')].map((el) => { const q = document.createRange(); q.selectNodeContents(el); return q.getBoundingClientRect().right; })) + 18;
+  opening = { focus: Math.max(.72, Math.min(.80, (edge + .51 * size.h) / size.w)), zoom: 1 };
+  opening.zoom = Math.max(.72, Math.min(1, (opening.focus * size.w - edge) / (.51 * size.h)));
 }
 // 0 at the top of the page, 1 when the hero is scrolled through.
 const progress = () => clamp(scrollY / Math.max(1, size.hero - size.screen));
@@ -52,49 +63,60 @@ function captions(p) {
   const day = Math.min(DAYS, Math.round(p * DAYS));
   if (day === shownDay) return;
   shownDay = day;
-  $('trip-day').textContent = day >= DAYS ? `${short(day)} · payday, +${usd(path.payday.amount)}` : `${day ? short(day) : 'Today'} · ${usd(path.balanceAt(day))} left`;
-  const next = path.bills.find((b) => b.day > day);
-  $('trip-next').textContent = day >= DAYS ? 'Every bill paid. A new stretch begins.' : `${usd(DAILY)} a day · next: ${next ? `${next.name} ${usd(next.amount)}, ${short(next.day)}` : `payday, ${short(DAYS)}`}`;
+  // One main figure: what a day may cost. The date and the rest stand under it.
+  const over = day >= DAYS, unit = document.createElement('small'), upcoming = path.bills.find((b) => b.day > day);
+  unit.textContent = over ? ' payday' : ' a day'; $('trip-day').replaceChildren(over ? `+${usd(path.payday.amount)}` : usd(DAILY), unit);
+  $('trip-next').textContent = over ? `${short(day)} · every bill paid, a new stretch begins` : `${day ? short(day) : 'Today'} · ${usd(path.balanceAt(day))} left · next: ${upcoming ? `${upcoming.name} ${usd(upcoming.amount)}` : 'payday'}`;
+}
+
+const NAME_HIGH = 30;
+const CARD = 150; // the caption card at the bottom: names do not go under it
+function place(el, at, show) {
+  el.style.opacity = at ? show : 0;
+  if (at) el.style.transform = `translate(${at[0].toFixed(1)}px,${at[1].toFixed(1)}px)`;
 }
 
 function frame(now) {
   raf = 0;
-  if (document.hidden) return;
-  const p = progress(), wide = size.w > 980;
+  if (document.hidden || !valley) return;
+  const p = progress(), wide = size.w / size.h > 1, target = still ? 0 : p, moving = Math.abs(target - x) > .0006;
   captions(p);
-  // Past the hero the paycheck has landed: a full river behind the page.
-  const after = clamp((scrollY - size.hero + size.screen) / size.screen);
-  const target = still ? 0 : p * scene.end + after * 1.4, s = still ? 0 : clamp(p * 4), camTarget = s * s * (3 - 2 * s);
-  const moving = Math.abs(target - x) > .004 || Math.abs(camTarget - cam) > .002;
-  // Every frame while sailing, 30 a second at rest, fewer where drawing is slow.
-  const due = now - painted > (moving ? Math.max(12, cost * 1.4) : 30);
+  // Every frame while sailing, 30 a second at rest.
+  const gap = now - painted, due = gap > (moving ? 12 : 31);
   if (due) {
-    const glide = 1 - Math.exp(-Math.min(50, now - painted) / GLIDE_MS);
     painted = now;
-    x = moving ? x + (target - x) * glide : target;
-    cam = moving ? cam + (camTarget - cam) * glide : camTarget;
-    const { w, h } = size, r = small ? 1 : Math.min(1.5, devicePixelRatio || 1), t0 = performance.now();
-    if (canvas.width !== Math.round(w * r) || canvas.height !== Math.round(h * r)) { canvas.width = Math.round(w * r); canvas.height = Math.round(h * r); }
-    g.setTransform(r, 0, 0, r, 0, 0);
-    drawRiver(g, w, h, scene, { ...view, x, now: now / 1000, centre: wide ? .7 - .2 * cam : .5, horizon: wide ? .47 : .64 - .2 * cam });
-    cost += (performance.now() - t0 - cost) * .15;
-    if (moving && now - ticked < 200) late += (now - ticked - late) * .1;
-    ticked = now;
-    if (++drawn > 12 && late > LATE_MS) small = true;
+    const before = x;
+    x = moving ? x + (target - x) * (1 - Math.exp(-Math.min(60, gap) / GLIDE_MS)) : target;
+    speed += (clamp(Math.abs(x - before) * 1400 / Math.max(8, Math.min(60, gap))) - speed) * .12;
+    if (moving && gap < 200) late += (gap - late) * .1;
+    if (++drawn > 14 && late > LATE_MS) small = true;
+    const cam = ease(0, .22, x);
+    lamps.forEach((l) => { l.paid = x * DAYS >= l.day - .12; });
+    const seen = valley.draw({ w: size.w, h: size.h, ratio: small ? 1 : Math.min(1.75, devicePixelRatio || 1), p: x, dawn: ease(.1, .97, x), now: now / 1000, still,
+      focusX: wide ? opening.focus + (.5 - opening.focus) * cam : .5, zoom: wide ? opening.zoom + (1 - opening.zoom) * cam : 1, speed, lamps });
+    if (seen) {
+      if (!canvas.classList.contains('on')) canvas.classList.add('on');
+      const next = lamps.findIndex((l) => !l.paid), first = next < 0 ? lamps.length : next, open = clamp(1.25 - Math.max(0, scrollY - size.hero + size.screen) / 160);
+      const floor = size.screen - (x > .09 ? CARD : 40), items = [], wanted = (i) => seen.lamps && i >= first - 1 && i < first + AHEAD && (i >= first || x * DAYS - lamps[i].day < 1.1);
+      for (const i of [first, first + 1, first - 1]) if (names[i] && wanted(i)) items.push({ el: names[i], a: seen.lamps[i], high: NAME_HIGH, must: i === first });
+      const laid = items.length ? layNames(items, seen.boat, size.w) : [];
+      names.forEach((el, i) => { el.classList.toggle('paid', lamps[i].paid); const it = laid.find((o) => o.el === el); if (!it) el.spot = -1; place(el, it?.at && it.at[1] < floor ? it.at : null, open); });
+      place(payday, [seen.payday.x - payday.offsetWidth / 2, seen.payday.y - 38], open);
+    }
   }
   // Move while sailing and wherever the river is in plain sight; rest under the text.
-  const open = scrollY < size.hero || size.last < scrollY + size.screen;
-  if (!due || moving || (!still && open && cost <= SLOW_MS && now < awakeUntil)) next();
+  const inSight = scrollY < size.hero || size.last < scrollY + size.screen;
+  if (!due || moving || (!still && inSight && now < awakeUntil)) next();
 }
 function next() { if (!raf) raf = requestAnimationFrame(frame); }
 function wake() { awakeUntil = performance.now() + REST_AFTER_MS; next(); }
 
 measure();
-logo.onload = wake;
-logo.src = 'brand-symbol.png';
-addEventListener('scroll', wake, { passive: true });
+captions(progress());
+openValley(canvas).then((v) => { valley = v; if (v) { v.changed = wake; wake(); } }).catch(() => {});
+addEventListener('scroll', () => { if (!valley) captions(progress()); wake(); }, { passive: true });
 addEventListener('resize', () => { measure(); wake(); });
 if (window.ResizeObserver) new ResizeObserver(measure).observe(document.body);
 document.addEventListener('visibilitychange', wake);
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); valley = null; canvas.classList.remove('on'); });
 document.fonts?.ready.then(wake);
-wake();
