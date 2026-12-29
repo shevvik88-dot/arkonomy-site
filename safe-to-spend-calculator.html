@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Safe to Spend Calculator: How Much Can I Spend Until Payday?</title>
+  <meta name="description" content="Free calculator: type your balance, next payday and bills, and see how much you can spend each day until payday. No sign-up, nothing you type is sent anywhere.">
+  <meta name="theme-color" content="#12161F">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://www.arkonomy.com/safe-to-spend-calculator.html">
+  <meta property="og:title" content="How much can I spend until payday?">
+  <meta property="og:description" content="Your balance, your next payday and your bills, in one number for each day. Free, no sign-up.">
+  <meta property="og:image" content="https://www.arkonomy.com/assets/og-river.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://www.arkonomy.com/safe-to-spend-calculator.html">
+  <link rel="icon" type="image/png" href="logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"Safe to Spend Calculator","url":"https://www.arkonomy.com/safe-to-spend-calculator.html","description":"Shows how much you can spend each day until payday, from your balance, your next payday and the bills due before it.","applicationCategory":"FinanceApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@type":"Organization","name":"Arkonomy","url":"https://www.arkonomy.com/"}}
+  </script>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}
+    :root{--bg:#12161F;--bg-deep:#0D121B;--card:#1D2433;--field:#111823;--border:#2A3345;--line:#3B4760;--text:#F5F6F8;--muted:#9AA4B2;--gold:#E8C97D;--ruby:#F0899A;--emerald:#4CCB95}
+    html{scroll-behavior:smooth;scroll-padding-top:90px;background:var(--bg-deep)}
+    body{font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif;background:var(--bg);color:var(--text);font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased}
+    a{color:inherit;text-decoration:none}button,input{font:inherit;color:inherit}:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+    .shell{width:min(1080px,calc(100% - 48px));margin:0 auto}
+    nav{position:sticky;top:0;z-index:20;height:70px;background:var(--bg);border-bottom:1px solid rgba(232,201,125,.14)}
+    .nav-inner{height:100%;display:flex;align-items:center;gap:24px}.brand{display:flex;align-items:center;gap:11px;font-size:18px;font-weight:800;letter-spacing:-.03em;margin-right:auto}.brand img{width:38px;height:auto}
+    .button{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 24px;border-radius:999px;border:1px solid transparent;font-weight:800;font-size:15px}.primary{background:var(--gold);color:#12161F}.ghost{border-color:rgba(232,201,125,.7);color:var(--gold)}
+    @media(hover:hover){.primary:hover{background:#F0D795}.ghost:hover{background:rgba(232,201,125,.12)}}
+    header{padding:52px 0 34px}h1{font-size:clamp(34px,4.6vw,54px);line-height:1.06;letter-spacing:-.045em;font-weight:800;max-width:760px;text-wrap:balance}.lead{color:var(--muted);font-size:18px;max-width:620px;margin-top:16px}
+    .calc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:32px;align-items:start;padding-bottom:72px}
+    .result{position:sticky;top:94px;background:var(--card);border:1px solid rgba(232,201,125,.35);border-radius:28px;overflow:hidden}
+    .scene{position:relative;height:400px;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none;background:linear-gradient(#08142a,#102d4e 55%,#0c2036)}.scene canvas,.scene img{position:absolute;inset:0;width:100%;height:100%}.scene img{object-fit:cover;object-position:50% 78%;-webkit-user-drag:none}#river{opacity:0;transition:opacity .5s}#river.on{opacity:1}
+    .signs{position:absolute;z-index:1;inset:0;overflow:hidden;pointer-events:none}.sign{position:absolute;left:0;top:0;white-space:nowrap;padding:4px 10px;border-radius:9px;background:rgba(11,20,38,.84);font-size:13px;font-weight:600;line-height:20px;opacity:0;transition:opacity .25s,color .3s;font-variant-numeric:tabular-nums}.sign.paid{color:#7fe0b2}.sign.paid::after{content:" ✓"}.sign-payday{background:var(--gold);color:#12161F;font-weight:700}
+    .scene::after{content:"";position:absolute;inset:0 0 40%;background:linear-gradient(rgba(8,16,32,.82),rgba(8,16,32,.5) 58%,transparent);pointer-events:none}
+    .answer{position:absolute;z-index:1;left:24px;right:24px;top:20px;pointer-events:none}
+    .eyebrow{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:700;color:#D5DBE5}.pill{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--gold);border:1px solid rgba(232,201,125,.6);border-radius:99px;padding:1px 9px}
+    .number{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px;margin-top:4px;font-weight:700;font-size:18px}.number b{font-size:clamp(52px,6vw,68px);line-height:1.1;letter-spacing:-.05em;font-weight:800;color:var(--emerald);font-variant-numeric:tabular-nums}.number.words b{font-size:27px;line-height:1.2;letter-spacing:-.02em;color:var(--gold)}.number.short b{color:var(--ruby)}
+    .note{font-size:14px;line-height:1.45;color:#D5DBE5;margin-top:6px;max-width:400px}
+    .days{padding:12px 24px 6px}.day{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}.day span{display:block;color:var(--muted);font-weight:500;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.day.bad{color:var(--ruby)}
+    .slide{padding:4px 0;touch-action:pan-y;cursor:pointer}.slide input{display:block;width:100%;height:36px;accent-color:var(--gold);pointer-events:none}
+    details{border-top:1px solid var(--border)}summary{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:52px;cursor:pointer;font-weight:700;list-style:none}summary::-webkit-details-marker{display:none}summary::after{content:"+";color:var(--gold);font-size:22px;font-weight:500;line-height:1}details[open]>summary::after{content:"–"}
+    .result details{padding:0 24px}dl{padding:2px 0 18px}dl div{display:flex;justify-content:space-between;gap:16px;padding:4px 0;font-size:15px}dt{color:var(--muted)}dd{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}dl .sum{border-top:1px solid var(--border);margin-top:6px;padding-top:10px}dl .sum dt{color:var(--text)}
+    label,.label{display:block;font-size:15px;font-weight:700;margin-bottom:8px}.group{border:0;margin-bottom:26px}.hint{color:var(--muted);font-size:14px;line-height:1.45;margin-top:8px}.error{color:var(--ruby);font-size:14px;line-height:1.45;margin-top:8px}
+    .money{position:relative}.money::before{content:"$";position:absolute;left:16px;top:50%;transform:translateY(-50%);font-weight:700;font-size:18px;color:var(--muted)}
+    .field{width:100%;height:54px;border:1px solid var(--line);border-radius:14px;background:var(--field);padding:0 14px;font-size:18px;font-weight:700;color-scheme:dark;font-variant-numeric:tabular-nums;-webkit-appearance:none;appearance:none}.money .field{padding-left:32px}.field::placeholder{color:#6B7688;font-weight:500;opacity:1}.field[aria-invalid=true]{border-color:var(--ruby)}
+    .chips{display:flex;flex-wrap:wrap;gap:8px}.chip{min-height:44px;padding:0 15px;border-radius:99px;border:1px solid var(--line);background:none;font-size:15px;font-weight:600;cursor:pointer}.chip[aria-pressed=true]{border-color:var(--gold);color:var(--gold);background:rgba(232,201,125,.12)}#other-date{margin-top:10px}
+    .bill{background:var(--card);border-radius:16px;padding:6px 14px 14px;margin-bottom:10px}.bill-top{display:flex;align-items:center;justify-content:space-between;font-weight:700}.bill-top button{width:44px;height:44px;margin-right:-12px;border:0;background:none;color:var(--muted);font-size:22px;cursor:pointer}.bill-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:8px}.bill .field{height:48px;font-size:16px}
+    .keep{background:var(--bg-deep);border-block:1px solid rgba(255,255,255,.05);padding:56px 0}.keep .shell{display:flex;align-items:center;justify-content:space-between;gap:32px}.keep h2{max-width:520px}.keep p{color:var(--muted);max-width:540px;margin-top:12px}.actions{display:flex;gap:12px;flex-shrink:0}
+    article{padding:72px 0 80px;max-width:720px}h2{font-size:clamp(26px,3vw,34px);line-height:1.15;letter-spacing:-.03em;font-weight:800}article h2{margin:52px 0 14px}article>h2:first-child{margin-top:0}.keep h2{text-wrap:balance}article p{color:#C6CDD8;margin-bottom:14px}article dl{background:var(--card);border-radius:18px;padding:14px 20px;margin:20px 0}article ul{padding-left:20px;color:#C6CDD8}article li{margin-bottom:8px}article strong{color:var(--text)}
+    .faq details:last-of-type{border-bottom:1px solid var(--border)}.faq details p{padding-bottom:6px}.fine{font-size:14px;color:var(--muted)!important;margin-top:28px}
+    footer{background:var(--bg-deep);border-top:1px solid rgba(255,255,255,.05);padding:32px 0;color:var(--muted);font-size:14px}footer .shell{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center}footer a{padding:6px 0}footer a:hover{color:var(--text)}footer span{margin-left:auto}
+    .mini{position:fixed;z-index:19;left:0;right:0;top:70px;background:var(--card);border-bottom:1px solid rgba(232,201,125,.3);transform:translateY(-110%);visibility:hidden;transition:transform .2s,visibility .2s}.mini.on{transform:none;visibility:visible}.mini .shell{display:flex;align-items:baseline;gap:10px;min-height:48px;padding:9px 0}.mini b{font-size:20px;color:var(--emerald);font-variant-numeric:tabular-nums}.mini.warn b{color:var(--gold);font-size:16px}
+    @media(min-width:861px){.mini{display:none}}
+    @media(max-width:860px){.shell{width:min(100% - 32px,1080px)}nav{height:62px}.brand img{width:34px}.nav-inner .button{min-height:44px;padding:0 17px;font-size:13px}.mini{top:62px}header{padding:30px 0 22px}.lead{font-size:16px;margin-top:12px}.calc{grid-template-columns:minmax(0,1fr);gap:28px;padding-bottom:52px}.result{position:static;order:-1;border-radius:24px}.scene{height:330px}.answer{left:18px;right:18px;top:16px}.days,.result details{padding-left:18px;padding-right:18px}.number b{font-size:52px}.keep{padding:44px 0}.keep .shell{display:block}.actions{margin-top:22px;flex-wrap:wrap}.actions .button{flex:1;white-space:nowrap}article{padding:52px 0 60px}footer span{margin-left:0;width:100%}}
+    @media(max-width:359px){.scene{height:380px}}
+    @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.mini{transition:none}}
+  </style>
+</head>
+<body>
+  <nav aria-label="Primary navigation"><div class="shell nav-inner"><a class="brand" href="/"><img src="brand-symbol.png" alt="" width="38" height="41"><span>Arkonomy</span></a><a class="button primary" href="https://app.arkonomy.com">Get Started</a></div></nav>
+  <div class="mini" id="mini" aria-hidden="true"><div class="shell"><b id="mini-number"></b><span id="mini-text"></span></div></div>
+  <main>
+    <header class="shell"><h1>How much can I spend until payday?</h1><p class="lead">Type your balance, your next payday and the bills in between. You get one number for each day. No sign-up, and nothing you type leaves this page.</p></header>
+
+    <div class="shell calc">
+      <form id="form" novalidate>
+        <div class="group"><label for="balance">In your account now</label><div class="money"><input class="field" id="balance" type="text" inputmode="decimal" autocomplete="off" placeholder="2,000" aria-describedby="balance-error"></div><p class="error" id="balance-error" hidden></p></div>
+        <div class="group" role="group" aria-labelledby="payday-label"><span class="label" id="payday-label">Next payday</span><div class="chips" id="paydays"></div><input class="field" id="other-date" type="date" aria-labelledby="payday-label" aria-describedby="date-error" hidden><p class="error" id="date-error" hidden></p></div>
+        <div class="group"><label for="pay">Your paycheck, after taxes</label><div class="money"><input class="field" id="pay" type="text" inputmode="decimal" autocomplete="off" placeholder="2,600" aria-describedby="pay-hint pay-error"></div><p class="hint" id="pay-hint">So the number never runs ahead of what you earn.</p><p class="error" id="pay-error" hidden></p></div>
+        <div class="group" role="group" aria-labelledby="bills-label"><span class="label" id="bills-label">What’s due before payday?</span><div id="bills"></div><div class="chips" id="add"></div><p class="hint">Leave out groceries and gas: they come out of the daily number.</p></div>
+        <noscript><p class="error">The calculator needs JavaScript. The formula below works on paper too.</p></noscript>
+      </form>
+
+      <section class="result" id="result" aria-label="Your number">
+        <div class="scene" id="scene"><img src="assets/valley/still-tall.webp" alt=""><canvas id="river" aria-hidden="true"></canvas><div class="signs" id="signs" aria-hidden="true"></div>
+          <div class="answer" id="answer"><div class="eyebrow"><span id="eyebrow">Safe to spend</span><span class="pill" id="sample">Example</span></div><div class="number" id="number"><b id="amount">$33</b><span id="until">a day until payday</span></div><p class="note" id="note">Fill in your three figures to see yours.</p></div>
+        </div>
+        <div class="days"><div class="day" id="day">Today</div><div class="slide" id="slide"><input id="range" type="range" min="0" max="12" value="0" step="1" aria-label="Day until payday"></div></div>
+        <details id="how"><summary>How we got this number</summary><dl id="rows"></dl></details>
+        <p id="live" role="status" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></p>
+      </section>
+    </div>
+
+    <section class="keep"><div class="shell"><div><h2>Have this number ready every day</h2><p>Arkonomy counts it from your real balance and finds regular bills itself. The bank connection is read-only: the app can’t move your money.</p></div><div class="actions"><a class="button primary" href="https://app.arkonomy.com">Get started free</a><a class="button ghost" href="https://app.arkonomy.com/?demo=1">Try the demo</a></div></div></section>
+
+    <article class="shell">
+      <h2>How the calculator works</h2>
+      <p>Take what’s in your account. Subtract every bill due up to and including payday, and a $100 reserve. Divide the rest by the days left.</p>
+      <p>Say you have $2,000 and payday is 12 days away. Before then come rent, a car payment and the phone:</p>
+      <dl><div><dt>In your account now</dt><dd>$2,000</dd></div><div><dt>Rent $1,150, car $289, phone $65</dt><dd>−$1,504</dd></div><div><dt>Reserve that stays put</dt><dd>−$100</dd></div><div class="sum"><dt>Left to spend</dt><dd>$396</dd></div><div><dt>Days until payday</dt><dd>12</dd></div><div class="sum"><dt>Safe to spend a day</dt><dd>$33</dd></div></dl>
+      <p>The account says $2,000. The real answer is $33 a day.</p>
+
+      <h2>What counts as a bill</h2>
+      <ul><li><strong>Count it</strong> if it has a due date: rent or mortgage, car payment, insurance, phone, electricity, subscriptions, a credit card payment.</li><li><strong>Leave it out</strong> if you decide on the day: groceries, gas, coffee, eating out. That’s what the daily number is for.</li><li><strong>A bill due on payday</strong> counts too. It can leave your account before the paycheck lands.</li></ul>
+
+      <h2>If there’s nothing left</h2>
+      <p>It’s better to see it today than on the day a payment fails. Look at the dates first: moving one bill past payday can be enough.</p>
+      <ul><li>Ask the company for a later due date or to split the payment. Many card issuers and utilities will do it if you call before the bill is late.</li><li>Pause subscriptions that renew before payday.</li><li>Pay what keeps your home, car and lights first.</li></ul>
+
+      <div class="faq">
+      <h2>Common questions</h2>
+      <details><summary>What does “safe to spend” mean?</summary><p>It’s the money you can use for everyday things and still pay every bill before your next paycheck, with a small reserve left over.</p></details>
+      <details><summary>Why keep $100 aside?</summary><p>So a small surprise, like a parking ticket or a bill a few dollars higher than usual, doesn’t overdraw the account.</p></details>
+      <details><summary>Should I include my credit card?</summary><p>Yes, if a payment is due before payday. Count at least the minimum. Anything you pay above it lowers the interest.</p></details>
+      <details><summary>I have a lot in the account. Why isn’t the number bigger?</summary><p>The number never goes above your paycheck spread over a week. The rest is shown as money that can stay in the account.</p></details>
+      <details><summary>Will the Arkonomy app show the same number?</summary><p>For figures you type in, yes: it’s the same formula. With a bank connected, the app also uses your past payments and spending, so its number can differ.</p></details>
+      <details><summary>Do you save what I type?</summary><p>No. The math runs in your browser. Reload the page and the figures are gone.</p></details>
+      </div>
+      <p class="fine">This is an estimate from the figures you type, not financial advice.</p>
+    </article>
+  </main>
+  <footer><div class="shell"><a href="/">Arkonomy</a><a href="https://app.arkonomy.com/privacy.html">Privacy</a><a href="https://app.arkonomy.com/terms.html">Terms</a><a href="cybersecurity.html">Cybersecurity</a><a href="mailto:support@arkonomy.com">Contact</a><span>© 2026 Arkonomy</span></div></footer>
+  <script type="module" src="assets/calculator.js"></script>
+</body>
+</html>
