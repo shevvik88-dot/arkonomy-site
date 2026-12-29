@@ -1,7 +1,7 @@
-# Grades the recorded light like the rest of the scene and writes the site's files. pack.py <work dir>/ <valley folder>/ <quality> <the first set's valley folder>/
+# Grades the recorded light like the rest of the scene and writes the site's files. pack.py <work dir>/ <loose folder>/ <the first set's valley folder>/
 import numpy as np, json, base64, sys
 from PIL import Image, ImageFilter
-S, V, Q = sys.argv[1], sys.argv[2], int(sys.argv[3]); OLD = sys.argv[4]
+S, V, OLD = sys.argv[1:4]
 LOOK = {'night': dict(ev=1.15, sat=1.10, con=1.05, lift=(0, .006, .016), wb=(.90, 1, 1.08)), 'sun': dict(ev=.28, sat=1.16, con=1.05, lift=(.004, .003, .006), wb=(1.02, 1, .99))}
 curve = lambda v: (v * (.22 * v + .03) + .002) / (v * (.22 * v + .30) + .06) - .002 / .06
 def grade(rgb, q):
@@ -19,7 +19,7 @@ def fill_out(g, mask): # what lies between the pieces takes the colour of its ne
 for n, q in LOOK.items():
     a = np.load(S + f'bake-{n}.npy'); g = soft(grade(np.maximum(a[..., :3], 0), q)); mask = a[..., 3] > 0; fill = np.array([.05, .06, .09]) if n == 'night' else np.array([.35, .30, .30]); g = np.where(mask[..., None], g, fill)
     g = fill_out(g, mask)
-    Image.fromarray(np.uint8(np.clip(g, 0, 1) * 255 + .5)).save(V + f'harbour-{n}.webp', quality=Q, method=6)
+    Image.fromarray(np.uint8(np.clip(g, 0, 1) * 255 + .5)).save(V + f'harbour-{n}.png')
 b64 = lambda b: base64.b64encode(b).decode(); j = json.load(open(S + 'new.json'))
 open(V + 'harbour-shape.js', 'w').write('// Car, yard, camp, harbour, pier and lighthouse, exported from the 3D set.\n' + f"export const points = '{b64(open(S + 'new.pts', 'rb').read())}';\nexport const faces = '{b64(open(S + 'new.idx', 'rb').read())}';\nexport const parts = {json.dumps(j['parts'], separators=(',', ':'))}, fire = {json.dumps(j['fire'])};\n")
 # the first set keeps the house and the lanterns
@@ -32,5 +32,5 @@ for k in keep:
     for t in uv: d.polygon([tuple(q) for q in t], fill=255, outline=255)
 mask = np.asarray(mk.filter(ImageFilter.MaxFilter(13))) > 0
 for n in LOOK:
-    a = np.asarray(Image.open(OLD + f'props-{n}.webp').convert('RGB')).copy(); a[~mask] = (13, 15, 23) if n == 'night' else (90, 77, 77); Image.fromarray(a).save(V + f'props-{n}.webp', quality=84, method=6)
+    a = np.asarray(Image.open(OLD + f'props-{n}.webp').convert('RGB')).copy(); a[~mask] = (13, 15, 23) if n == 'night' else (90, 77, 77); Image.fromarray(a).save(V + f'props-{n}.png')
 open(V + 'props-shape.js', 'w').write('// House and lanterns, exported from the 3D set.\n' + f"export const points = '{b64(np.concatenate(pts).tobytes())}';\nexport const faces = '{b64(np.concatenate(idx).astype('<u2').tobytes())}';\nexport const parts = {json.dumps(out, separators=(',', ':'))};\n")
