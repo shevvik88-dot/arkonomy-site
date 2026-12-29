@@ -36,13 +36,14 @@
     header{padding:52px 0 34px}h1{font-size:clamp(34px,4.6vw,54px);line-height:1.06;letter-spacing:-.045em;font-weight:800;max-width:760px;text-wrap:balance}.lead{color:var(--muted);font-size:18px;max-width:620px;margin-top:16px}
     .calc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:32px;align-items:start;padding-bottom:72px}
     .result{position:sticky;top:94px;background:var(--card);border:1px solid rgba(232,201,125,.35);border-radius:28px;overflow:hidden}
-    .scene{position:relative;height:400px;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none;background:linear-gradient(#08142a,#102d4e 55%,#0c2036)}.scene canvas{position:absolute;inset:0;width:100%;height:100%}
+    .scene{position:relative;height:400px;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none;background:linear-gradient(#08142a,#102d4e 55%,#0c2036)}.scene canvas,.scene img{position:absolute;inset:0;width:100%;height:100%}.scene img{object-fit:cover;object-position:50% 78%;-webkit-user-drag:none}#river{opacity:0;transition:opacity .5s}#river.on{opacity:1}
+    .signs{position:absolute;z-index:1;inset:0;overflow:hidden;pointer-events:none}.sign{position:absolute;left:0;top:0;white-space:nowrap;padding:4px 10px;border-radius:9px;background:rgba(11,20,38,.84);font-size:13px;font-weight:600;line-height:20px;opacity:0;transition:opacity .25s,color .3s;font-variant-numeric:tabular-nums}.sign.paid{color:#7fe0b2}.sign.paid::after{content:" ✓"}.sign-payday{background:var(--gold);color:#12161F;font-weight:700}
     .scene::after{content:"";position:absolute;inset:0 0 40%;background:linear-gradient(rgba(8,16,32,.82),rgba(8,16,32,.5) 58%,transparent);pointer-events:none}
     .answer{position:absolute;z-index:1;left:24px;right:24px;top:20px;pointer-events:none}
     .eyebrow{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:700;color:#D5DBE5}.pill{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--gold);border:1px solid rgba(232,201,125,.6);border-radius:99px;padding:1px 9px}
     .number{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px;margin-top:4px;font-weight:700;font-size:18px}.number b{font-size:clamp(52px,6vw,68px);line-height:1.1;letter-spacing:-.05em;font-weight:800;color:var(--emerald);font-variant-numeric:tabular-nums}.number.words b{font-size:27px;line-height:1.2;letter-spacing:-.02em;color:var(--gold)}.number.short b{color:var(--ruby)}
     .note{font-size:14px;line-height:1.45;color:#D5DBE5;margin-top:6px;max-width:400px}
-    .days{padding:12px 24px 6px}.day{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}.day span{color:var(--muted);font-weight:500}.day.bad{color:var(--ruby)}
+    .days{padding:12px 24px 6px}.day{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}.day span{display:block;color:var(--muted);font-weight:500;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.day.bad{color:var(--ruby)}
     .slide{padding:4px 0;touch-action:pan-y;cursor:pointer}.slide input{display:block;width:100%;height:36px;accent-color:var(--gold);pointer-events:none}
     details{border-top:1px solid var(--border)}summary{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:52px;cursor:pointer;font-weight:700;list-style:none}summary::-webkit-details-marker{display:none}summary::after{content:"+";color:var(--gold);font-size:22px;font-weight:500;line-height:1}details[open]>summary::after{content:"–"}
     .result details{padding:0 24px}dl{padding:2px 0 18px}dl div{display:flex;justify-content:space-between;gap:16px;padding:4px 0;font-size:15px}dt{color:var(--muted)}dd{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}dl .sum{border-top:1px solid var(--border);margin-top:6px;padding-top:10px}dl .sum dt{color:var(--text)}
@@ -78,7 +79,7 @@
       </form>
 
       <section class="result" id="result" aria-label="Your number">
-        <div class="scene" id="scene"><canvas id="river" aria-hidden="true"></canvas>
+        <div class="scene" id="scene"><img src="assets/valley/still-tall.webp" alt=""><canvas id="river" aria-hidden="true"></canvas><div class="signs" id="signs" aria-hidden="true"></div>
           <div class="answer" id="answer"><div class="eyebrow"><span id="eyebrow">Safe to spend</span><span class="pill" id="sample">Example</span></div><div class="number" id="number"><b id="amount">$33</b><span id="until">a day until payday</span></div><p class="note" id="note">Fill in your three figures to see yours.</p></div>
         </div>
         <div class="days"><div class="day" id="day">Today</div><div class="slide" id="slide"><input id="range" type="range" min="0" max="12" value="0" step="1" aria-label="Day until payday"></div></div>
