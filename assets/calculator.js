@@ -56,14 +56,14 @@ const canvas = $('river'), signs = $('signs'), range = $('range');
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const ease = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
-const REST_AFTER_MS = 2500; // the water rests soon after the slider is let go; it never moves while figures are typed
+const REST_AFTER_MS = 60000; // water and cars rest a minute after the last touch, and at once while figures are typed
 const GLIDE_MS = 90, SNAP_MS = 200; // how closely the boat follows the finger; how it settles on a day
 const TYPED_MS = 250; // the river takes in a new figure once the typing pauses
-// Frames this far apart while sailing → a smaller picture, step by step. The boat never jumps for it.
-const LATE_MS = 38, RATIOS = [1.5, 1, .7];
+// Frames this far apart while sailing (or at rest, where 30 a second is enough) → a smaller picture, step by step. The boat never jumps for it.
+const LATE_MS = 38, LATE_AT_REST_MS = 60, RATIOS = [1.5, 1, .7];
 // A big bill is a big lantern, as on the home page.
 const lampSize = (amount) => .72 + .70 * clamp((Math.log10(Math.max(1, amount)) - 1) / 2.4);
-let valley = null, path, lamps = [], names = [], payday, horizon = .56, day = 0, aim = 0, x = 0, speed = 0, raf = 0, painted = 0, late = 0, sailed = 0, level = 0, awake = 0, seen = true, held = false, typing = 0;
+let valley = null, path, lamps = [], names = [], payday, horizon = .56, day = 0, aim = 0, x = 0, speed = 0, raf = 0, painted = 0, late = 0, sailed = 0, idle = 0, level = 0, awake = 0, seen = true, held = false, typing = 0;
 const sign = (cls, text) => { const s = el('span', { className: cls, textContent: text }); signs.append(s); return s; };
 const put = (s, at) => { s.style.opacity = at ? 1 : 0; if (at) s.style.transform = `translate(${at[0].toFixed(1)}px,${at[1].toFixed(1)}px)`; };
 function setRiver() {
@@ -89,8 +89,10 @@ function frame(now) {
     x = moving && !still ? x + (target - x) * (1 - Math.exp(-Math.min(120, gap) / (held ? GLIDE_MS : SNAP_MS))) : target;
     speed += (clamp(Math.abs(x - before) * 1400 / clamp(gap, 8, 60)) - speed) * .12;
     // Only frames in a row while sailing count: a pause or the loading is not a slow phone.
-    if (!moving) sailed = 0;
-    else if (++sailed > 2) { late += (Math.min(gap, 200) - late) * .1; if (sailed > 20 && late > LATE_MS && level < RATIOS.length - 1) { level++; sailed = late = 0; } }
+    const row = moving ? (idle = 0, ++sailed) : (sailed = 0, ++idle), limit = moving ? LATE_MS : LATE_AT_REST_MS;
+    if (row === 1) late = 0;
+    if (row > 2) late += (Math.min(gap, 200) - late) * .1;
+    if (row > 20 && late > limit) { if (level < RATIOS.length - 1) level++; else if (!moving) awake = 0; sailed = idle = 0; } // the smallest picture is still too much: rest
     lamps.forEach((l) => { l.paid = x * path.days >= l.day - .12; });
     const at = valley.draw({ w, h, ratio: Math.min(RATIOS[level], devicePixelRatio || 1), p: x, dawn: ease(.1, .97, x), now: now / 1000, still, focusX: .5, horizon, zoom: 1, speed, lamps });
     if (at) {
@@ -107,13 +109,16 @@ function frame(now) {
   if (!due || held || Math.abs(target - x) > .0008 || (!still && seen && now < awake)) next();
 }
 function next() { if (!raf && valley) raf = requestAnimationFrame(frame); }
-function wake() { awake = performance.now() + REST_AFTER_MS; next(); }
+const busy = () => document.activeElement?.matches('input:not([type=range])');
+function wake() { if (busy()) return; idle = 0; awake = performance.now() + REST_AFTER_MS; next(); }
 function load() {
   if (navigator.connection?.saveData) return;
   // Setting the scene up takes the phone a moment: not under someone's typing.
-  if (document.activeElement?.matches('input:not([type=range])')) { setTimeout(load, 1500); return; }
-  openValley(canvas).then((v) => { valley = v; if (v) { v.changed = next; next(); } }).catch(() => {});
+  if (busy()) { setTimeout(load, 1500); return; }
+  openValley(canvas).then((v) => { valley = v; if (v) { v.changed = () => { next(); wake(); }; next(); } }).catch(() => {});
 }
+document.addEventListener('focusin', () => { if (busy()) awake = 0; });
+document.addEventListener('focusout', () => setTimeout(wake)); // after the next field has taken the focus
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); valley = null; canvas.classList.remove('on'); signs.replaceChildren(); });
 
 // The boat follows the finger between the days; the words name the nearest one.

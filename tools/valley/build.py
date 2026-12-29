@@ -1,14 +1,14 @@
 # Car, yard, camp, harbour, pier and lighthouse: builds the shapes and records their light. build.py <work dir>/ <size> <samples>
-import bpy, bmesh, math, sys, json, numpy as np
+import bpy, bmesh, math, sys, json, os, numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mathutils import Vector, Matrix
 S, SIZE, SPP = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 bpy.ops.wm.read_factory_settings(use_empty=True)
-sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = SPP; sc.cycles.use_denoising = False; sc.cycles.max_bounces = 4; sc.cycles.diffuse_bounces = 3; sc.cycles.sample_clamp_indirect = 4
+sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = SPP; sc.cycles.use_denoising = False; sc.cycles.max_bounces = 4; sc.cycles.diffuse_bounces = 3; sc.cycles.sample_clamp_direct = 2.5; sc.cycles.sample_clamp_indirect = .8
 L = np.load(S + 'land.npz')
-from PIL import Image
-_i = Image.open(__file__.rsplit('/', 3)[0] + '/brand-symbol.png').convert('RGBA'); _s = max(_i.size) + 8; _o = Image.new('RGBA', (_s, _s), (0, 0, 0, 0)); _o.paste(_i, ((_s - _i.width) // 2, (_s - _i.height) // 2)); _o.resize((_s * 3, _s * 3), Image.LANCZOS).save(S + 'mark.png')
+SIGN = json.load(open(os.path.dirname(os.path.abspath(__file__)) + '/sign.json')) # the outline of the Arkonomy sign, one unit across
 MATS = {}; GLOWS = []
-def mat(name, rgb, rough=0.0, glow=None, planks=None, image=None):
+def mat(name, rgb, rough=0.0, glow=None, planks=None):
     """rough: how much the colour varies; glow: (rgb, night, sun); planks: boards of this width along an axis"""
     if name in MATS: return MATS[name]
     m = bpy.data.materials.new(name); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear(); N = nt.nodes.new; K = nt.links.new
@@ -21,15 +21,9 @@ def mat(name, rgb, rough=0.0, glow=None, planks=None, image=None):
             f = N('ShaderNodeMath'); f.operation = 'FRACT'; K(q.outputs[0], f.inputs[0]); g = N('ShaderNodeMath'); g.operation = 'GREATER_THAN'; K(f.outputs[0], g.inputs[0]); g.inputs[1].default_value = .1
             r2 = N('ShaderNodeMapRange'); K(g.outputs[0], r2.inputs[0]); r2.inputs[3].default_value = .42; x = N('ShaderNodeMath'); x.operation = 'MULTIPLY'; K(v, x.inputs[0]); K(r2.outputs[0], x.inputs[1]); v = x.outputs[0]
         vm = N('ShaderNodeVectorMath'); vm.operation = 'SCALE'; vm.inputs[0].default_value = rgb; K(v, vm.inputs['Scale']); col = vm.outputs[0]
-    if image:
-        im = bpy.data.images.load(image, check_existing=True); t = N('ShaderNodeTexImage'); t.image = im; t.extension = 'CLIP'; u = N('ShaderNodeUVMap'); u.uv_map = 'logo'; K(u.outputs[0], t.inputs[0])
-        mx = N('ShaderNodeMix'); mx.data_type = 'RGBA'; K(t.outputs[1], mx.inputs[0]); mx.inputs[6].default_value = (*rgb, 1); mx.inputs[7].default_value = (.50, .26, .055, 1)
-        if col: K(col, mx.inputs[6])
-        col = mx.outputs[2]
     if col: K(col, d.inputs[0])
     if glow:
         e = N('ShaderNodeEmission'); e.inputs[0].default_value = (*glow[0], 1); a = N('ShaderNodeAddShader'); K(d.outputs[0], a.inputs[0]); K(e.outputs[0], a.inputs[1]); K(a.outputs[0], out.inputs[0]); GLOWS.append((e, glow[1], glow[2]))
-        if image: K(col, e.inputs[0])
     MATS[name] = m; return m
 WARM = (1, .55, .20)
 WOOD = lambda ax=1: mat('wood%d' % ax, (.20, .135, .085), .35, planks=(ax, .30))
@@ -40,7 +34,7 @@ BULB = lambda: mat('bulb', (.1, .1, .1), glow=((1, .62, .26), 5, 3.2))
 ROOF = lambda: mat('roof', (.035, .042, .060), .3)
 STONE = lambda: mat('stone', (.115, .108, .100), .4)
 class Part:
-    def __init__(s, name, at, dense=1.): s.name, s.at, s.dense = name, Vector(at), dense; s.bm = bmesh.new(); s.logo = s.bm.loops.layers.uv.new('logo'); s.mats = []; s.fixed = set()
+    def __init__(s, name, at, dense=1.): s.name, s.at, s.dense = name, Vector(at), dense; s.bm = bmesh.new(); s.mats = []; s.fixed = set()
     def slot(s, m):
         if m not in s.mats: s.mats.append(m)
         return s.mats.index(m)
@@ -67,66 +61,56 @@ class Part:
         a, b = Vector(a), Vector(b); at = lambda t: a.lerp(b, t) - Vector((0, 0, sag * 4 * t * (1 - t))); P = [at(i / n) for i in range(n + 1)]
         for i in range(n): s.tube(P[i], P[i + 1], .018, POST(), 3, cap=False)
         for i in range(1, n): s.ball(P[i] - Vector((0, 0, .10)), .085, BULB(), 4)
+    def sign(s, size, place, step=.1):
+        # the sign cut from sheet gold and laid on a surface: place(x, y) gives the point; real edges stay sharp at any size
+        b = bmesh.new(); f = b.faces.new([b.verts.new((x * size, y * size, 0)) for x, y in SIGN]); bmesh.ops.triangulate(b, faces=[f])
+        for ax in (0, 1):
+            for i in range(-int(size / step), int(size / step) + 1): no = Vector((1, 0, 0) if ax == 0 else (0, 1, 0)); bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], plane_co=no * i * step, plane_no=no)
+        b.verts.index_update(); s.fixed.update(s.put([place(v.co.x, v.co.y) for v in b.verts], [[v.index for v in f.verts] for f in b.faces], mat('gold', (.62, .34, .055), glow=((1, .50, .10), .26, .17))))
 turn = lambda a, at=(0, 0, 0): Matrix.Translation(at) @ Matrix.Rotation(a, 4, 'Z')
 parts = []
 
-# ── the car: a small wagon, its nose to +y
-c = Part('car', (0, 0, 0), 2.6); parts.append(c)
-RED = mat('red', (.46, .052, .034), .04); GLASS = mat('glass', (.018, .026, .036), glow=((.55, .40, .24), .10, .05)); TYRE = mat('tyre', (.012, .012, .013)); CHROME = mat('chrome', (.42, .42, .44))
-def loft(p, rows, m, close=True):
-    n = len(rows[0]); v = [q for r in rows for q in r]; f = [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(len(rows) - 1) for i in range(n)]
-    if close: f += [tuple(range(n))[::-1], tuple(range((len(rows) - 1) * n, len(rows) * n))]
-    return p.put(v, f, m)
-def ring(y, w, lo, hi, b=.12): return [(-w + b, y, lo), (w - b, y, lo), (w, y, lo + b), (w, y, hi - b), (w - b, y, hi), (-w + b, y, hi), (-w, y, hi - b), (-w, y, lo + b)]
-loft(c, [ring(-2.12, .74, .42, .86), ring(-2.02, .86, .33, 1.00), ring(-1.2, .90, .30, 1.04), ring(.7, .90, .30, 1.02), ring(1.55, .88, .32, .94), ring(2.0, .80, .36, .84), ring(2.14, .68, .44, .72)], RED)
-cab = lambda y, w, z: [(-w, y, z), (w, y, z)]
-def cabin(p):
-    a = [(-.82, -1.98, 1.0), (.82, -1.98, 1.0), (.82, .98, 1.0), (-.82, .98, 1.0)]; b = [(-.66, -1.74, 1.55), (.66, -1.74, 1.55), (.66, .28, 1.55), (-.66, .28, 1.55)]
-    p.put(a + b, [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], GLASS); p.box((-.70, -1.80, 1.54), (.70, .34, 1.61), RED)
-    for i, j in ((0, 4), (1, 5), (2, 6), (3, 7)): p.tube(a[i], b[j - 4], .05, RED, 4)
-    for x in (-1, 1):
-        for t in (-1.0, -.12): p.tube((x * .835, t, 1.0), (x * .675, t, 1.55), .04, RED, 4)
-cabin(c)
-for x in (-1, 1):
-    for y in (-1.34, 1.32): c.tube((x * .66, y, .33), (x * .93, y, .33), .33, TYRE, 12); c.tube((x * .92, y, .33), (x * .945, y, .33), .18, CHROME, 8)
-    c.box((x * .56 - .15, 2.06, .55), (x * .56 + .15, 2.14, .74), mat('head', (.3, .3, .3), glow=((1, .86, .60), 9, 5))); c.box((x * .62 - .12, -2.13, .60), (x * .62 + .12, -2.05, .80), mat('tail', (.3, .02, .02), glow=((1, .05, .02), 3.2, 1.8)))
-    c.tube((x * .55, -1.6, 1.66), (x * .55, .1, 1.66), .025, CHROME, 4)
-c.box((-.72, -2.16, .40), (.72, -2.08, .50), CHROME); c.box((-.68, 2.10, .40), (.68, 2.17, .50), CHROME)
-c.box((-.45, -1.35, 1.66), (.38, -.55, 1.94), mat('bag', (.20, .115, .05), .2)); c.box((-.35, -.45, 1.66), (.42, .0, 1.84), mat('bag2', (.05, .10, .11), .2))
+# ── cars, white: the page gives each its colour
+import cars
+for name, K in cars.KINDS.items(): c = Part(name, (0, 0, 0), 3.0); cars.build(c, K, mat); parts.append(c)
+RED = mat('red', (.46, .052, .034), .04)
 
 # ── a yard: fence, letter box, two garden lights, a gate path; origin = the house
-y = Part('yard', (-25, 112, 1.6), .8); parts.append(y)
+y = Part('yard', (-29, 122, 1.6), .8); parts.append(y)
 rz = lambda Y: float(np.interp(Y, L['rows'], L['rz'])); rx = lambda Y: float(np.interp(Y, L['rows'], L['road']))
 def gz(x, Y):
     j = int(np.clip(np.searchsorted(L['rows'], Y) - 1, 0, len(L['rows']) - 2)); return float(np.interp(x, L['X'][j], L['Z'][j]))
-fence = [(rx(Y) - 3.1, Y) for Y in np.arange(100, 125, 2.0)]
+fence = [(rx(Y) - 4.9, Y) for Y in np.arange(105, 135, 2.0)]
 for i, (x, Y) in enumerate(fence):
-    z = gz(x, Y); p = lambda x, Y, z: (x + 25, Y - 112, z - 1.6)
-    if 5 <= i <= 6: pass
+    z = gz(x, Y); p = lambda x, Y, z: (x + 29, Y - 122, z - 1.6)
+    if i in (2, 3): pass
     else: y.tube(p(x, Y, z - .2), p(x, Y, z + 1.05), .06, WHITE(), 4)
-    if i + 1 < len(fence) and i not in (4, 5, 6):
+    if i + 1 < len(fence) and i not in (1, 2, 3):
         x2, Y2 = fence[i + 1]; z2 = gz(x2, Y2)
         for h in (.42, .84): y.tube(p(x, Y, z + h), p(x2, Y2, z2 + h), .045, WHITE(), 4)
-for Y in (108.0, 113.8): x = rx(Y) - 3.1; z = gz(x, Y); q = Vector((x + 25, Y - 112, z - 1.6)); y.tube(q, q + Vector((0, 0, 1.25)), .05, POST(), 5); y.ball(q + Vector((0, 0, 1.36)), .16, BULB(), 6)
-x = rx(107) - 2.7; q = Vector((x + 25, -5, gz(x, 107) - 1.6)); y.tube(q, q + Vector((0, 0, 1.0)), .05, WHITE(), 5); y.box(tuple(q + Vector((-.16, -.28, 1.0))), tuple(q + Vector((.16, .28, 1.32))), RED)
+for Y in (107.0, 113.0): x = rx(Y) - 4.9; z = gz(x, Y); q = Vector((x + 29, Y - 122, z - 1.6)); y.tube(q, q + Vector((0, 0, 1.25)), .05, POST(), 5); y.ball(q + Vector((0, 0, 1.36)), .16, BULB(), 6)
+x = rx(115) - 4.6; q = Vector((x + 29, -7, gz(x, 115) - 1.6)); y.tube(q, q + Vector((0, 0, 1.0)), .05, WHITE(), 5); y.box(tuple(q + Vector((-.16, -.28, 1.0))), tuple(q + Vector((.16, .28, 1.32))), RED)
 
 # ── the camp: a bell tent with the sign of Arkonomy, logs round the fire, lights on a line
 R0, WALL, PEAK, SEG = 3.7, 1.0, 4.5, 24; TX, TY = 21, 166
 t = Part('tent', (TX, TY, 1.45), 1.7); parts.append(t)
-CLOTH = mat('cloth', (.66, .61, .52), .05, glow=((1, .60, .27), .17, .03), image=S + 'mark.png')
-door, sign = math.radians(196), math.radians(251); SIDE = 2.55
+CLOTH = mat('cloth', (.66, .61, .52), .05, glow=((1, .60, .27), .17, .03))
+door, sign = math.radians(196), math.radians(251); SIDE = 2.95
 def cloth(rows):
     n = SEG
     for j in range(len(rows) - 1):
         for i in range(n):
             a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
             if abs((a0 + a1) / 2 - door) < .17 and j < 3: continue
-            q = [(rows[j], a0), (rows[j], a1), (rows[j + 1], a1), (rows[j + 1], a0)]; f = t.put([(r * math.cos(a), r * math.sin(a), z) for (r, z, s_), a in q], [(0, 1, 2, 3)], CLOTH)[0]
-            for lp, ((r, z, s_), a) in zip(f.loops, q): lp[t.logo].uv = ((a - sign) * max(r, .25) / SIDE + .5, 1 - (s_ - 1.45) / SIDE)
+            q = [(rows[j], a0), (rows[j], a1), (rows[j + 1], a1), (rows[j + 1], a0)]; t.put([(r * math.cos(a), r * math.sin(a), z) for (r, z, s_), a in q], [(0, 1, 2, 3)], CLOTH)
 slant = math.hypot(R0, PEAK - WALL); rows = [(R0 + .02, 0, slant + WALL), (R0, WALL, slant)]
 for k in range(1, 7): u = k / 6; rows.append((R0 * (1 - u) + .10 * u - .32 * math.sin(math.pi * u) * u ** .3, WALL + (PEAK - WALL) * u, slant * (1 - u)))
 cloth(rows)
-t.tube((0, 0, 0), (0, 0, PEAK + .35), .06, POST(), 6); t.ball((0, 0, PEAK + .42), .10, mat('gold', (.60, .34, .08)), 6)
+def on_tent(x, y): # x across, y up the slope from the middle of the sign
+    s_ = SIDE - y; k = next(i for i in range(len(rows) - 1) if rows[i + 1][2] <= s_); (r0, z0, a0), (r1, z1, a1) = rows[k], rows[k + 1]; u = (a0 - s_) / (a0 - a1); r, z = r0 + (r1 - r0) * u, z0 + (z1 - z0) * u
+    a = sign + x / r; d = 2 * math.pi / SEG; i = math.floor(a / d); f = a / d - i; p = Vector((r * math.cos(i * d), r * math.sin(i * d), z)).lerp(Vector((r * math.cos(i * d + d), r * math.sin(i * d + d), z)), f); return p + Vector((math.cos(a), math.sin(a), .9)).normalized() * .03
+t.sign(2.35, on_tent, .19)
+t.tube((0, 0, 0), (0, 0, PEAK + .35), .06, POST(), 6); t.ball((0, 0, PEAK + .42), .10, mat('gold', (.62, .34, .055), glow=((1, .50, .10), .26, .17)), 6)
 for s_ in (-1, 1): # door leaves folded back
     a = door + s_ * .20; b = door + s_ * .34; p1 = Vector((math.cos(a), math.sin(a), 0)); p2 = Vector((math.cos(b), math.sin(b), 0)); up = Vector((0, 0, 1))
     t.put([p1 * (R0 + .02), p2 * (R0 + .16), p2 * (R0 + .07) + up * WALL, p1 * (R0 * .64) + up * 2.15], [(0, 1, 2, 3)], CLOTH)
@@ -144,11 +128,11 @@ for p_, q_ in (((3.6 * math.cos(3.05), 3.6 * math.sin(3.05), 0), (-7.6, 2.4, 0))
     q0 = Vector(q_); q0.z = gz(TX + q0.x, TY + q0.y) - 1.45; t.tube(q0, q0 + Vector((0, 0, 3.0)), .06, POST(), 5); t.garland((0, 0, PEAK), q0 + Vector((0, 0, 3.0)), 10, .55)
     q1 = Vector((6.6, -4.6, 0)); q1.z = gz(TX + q1.x, TY + q1.y) - 1.45; t.tube(q1, q1 + Vector((0, 0, 3.0)), .06, POST(), 5); t.garland((0, 0, PEAK), q1 + Vector((0, 0, 3.0)), 9, .5)
 
-# ── the harbour: a quay along the bank, a pier, five narrow houses
+# ── the harbour: a quay along the bank, a pier, houses on both sides of the road
 HX, HY, HZ = -24, 313, 1.55
 h = Part('town', (HX, HY, HZ), 1.0); parts.append(h)
-shore = lambda Y: float(np.interp(Y, L['rows'], L['shore']))
-ys = [292, 297, 302, 307, 312, 317, 322, 327, 334]; edge = [(shore(Y) + 1.6, Y) for Y in ys]; back = [(x - 7.5, Y) for x, Y in edge]
+shore = lambda Y: float(np.interp(Y, L['rows'], L['shore'])); shore_s = np.convolve(np.pad(L['shore'], 3, 'edge'), np.ones(7) / 7, 'valid')
+ys = [292, 297, 302, 307, 312, 317, 322, 327, 334]; edge = [(float(np.interp(Y, L['rows'], shore_s)) + float(np.interp(Y, [292, 312], [1.4, 5.6])), Y) for Y in ys]; back = [(rx(Y) + 4.0, Y) for x, Y in edge]
 for i in range(len(ys) - 1):
     (a, A), (b, Bb), (c_, C), (d, D) = edge[i], edge[i + 1], back[i + 1], back[i]; o = lambda x, Y, z: (x - HX, Y - HY, z)
     h.put([o(d, D, 0), o(a, A, 0), o(b, Bb, 0), o(c_, C, 0)], [(0, 1, 2, 3)], WOOD()); h.put([o(a, A, -4), o(b, Bb, -4), o(b, Bb, 0), o(a, A, 0)], [(0, 1, 2, 3)], STONE()); h.put([o(a + .12, A, -.28), o(b + .12, Bb, -.28), o(b + .12, Bb, .06), o(a + .12, A, .06), o(a - .1, A, .06), o(b - .1, Bb, .06)], [(0, 1, 2, 3), (4, 3, 2, 5)], POST())
@@ -178,15 +162,18 @@ def house(p, at, w, d, wall, top, colour, name, floors, face, shop=False):
     if shop:
         for i in range(8): x0 = -W + w * i / 8; p.put([(x0, -.05, 2.75), (x0 + w / 8, -.05, 2.75), (x0 + w / 8, -1.3, 2.25), (x0, -1.3, 2.25)], [(3, 2, 1, 0)], mat('awn%d' % (i % 2), (.60, .33, .07) if i % 2 else (.66, .62, .54)), M)
     p.box((W * .45 - .28, d * .55, top - 1.2), (W * .45 + .28, d * .55 + .56, top + .55), STONE(), M, 'd')
-for i, (x, Y, w, d, wl, tp, colr, nm, fl, fc, sh) in enumerate([
-    (-36.6, 311.0, 5.4, 7, 5.2, 8.0, (.30, .20, .085), 'ochre', 2, .42, False), (-31.0, 314.4, 4.8, 7, 5.7, 8.9, (.27, .050, .036), 'barn', 2, .36, False), (-25.9, 317.4, 5.2, 7, 5.0, 7.9, (.50, .47, .40), 'cream', 2, .30, True),
-    (-20.6, 320.6, 4.7, 7, 6.1, 9.4, (.050, .115, .125), 'teal', 2, .24, False), (-16.0, 326.2, 4.4, 6, 4.6, 7.4, (.34, .15, .055), 'rust', 2, .18, False)]): house(h, (x - HX, Y - HY, 0), w, d, wl, tp, colr, nm, fl, fc, sh)
-lamps = [(-17.2, 297.5), (-15.4, 306), (-14.4, 315)]
-for x, Y in lamps: q = Vector((x - HX, Y - HY, 0)); h.tube(q, q + Vector((0, 0, 3.7)), .07, POST(), 6); h.tube(q + Vector((0, 0, 3.62)), q + Vector((0, 0, 3.72)), .26, POST(), 6, .10); h.ball(q + Vector((0, 0, 3.45)), .20, BULB(), 6)
-h.garland(Vector((-17.2 - HX, 297.5 - HY, 3.6)), Vector((-31 - HX, 313.6 - HY, 5.6)), 15, .9); h.garland(Vector((-15.4 - HX, 306 - HY, 3.6)), Vector((-25.9 - HX, 316.7 - HY, 5.4)), 12, .8); h.garland(Vector((-14.4 - HX, 315 - HY, 3.6)), Vector((-20.6 - HX, 319.9 - HY, 5.6)), 7, .5)
-for x, Y, s_ in ((-19.4, 303.4, .9), (-19.9, 304.6, .7), (-18.8, 304.7, .6)): h.box((x - HX - s_ / 2, Y - HY - s_ / 2, 0), (x - HX + s_ / 2, Y - HY + s_ / 2, s_), mat('crate', (.27, .185, .10), .3, planks=(2, .2)))
-for x, Y in ((-21.8, 311.2), (-24.0, 309.6)): # café tables with sunshades
-    q = Vector((x - HX, Y - HY, 0)); h.tube(q, q + Vector((0, 0, 2.3)), .035, WHITE(), 4); h.tube(q + Vector((0, 0, .72)), q + Vector((0, 0, .78)), .5, WHITE(), 8); h.tube(q + Vector((0, 0, 2.0)), q + Vector((0, 0, 2.55)), 1.25, mat('shade', (.60, .33, .07)), 8, .05)
+left = lambda Y: rx(Y) - 4.3 # the side of the road where the pavement starts
+for x, Y, w, d, wl, tp, colr, nm, fl, fc, sh in [
+    (left(309) - 16.6, 309.5, 5.4, 7, 5.2, 8.0, (.30, .20, .085), 'ochre', 2, .42, False), (left(313) - 11.6, 312.6, 4.8, 7, 5.7, 8.9, (.27, .050, .036), 'barn', 2, .36, False), (left(316) - 7.0, 316.0, 5.2, 7, 5.0, 7.9, (.50, .47, .40), 'cream', 2, .30, True),
+    (left(320.5) - 2.6, 320.5, 4.7, 7, 6.1, 9.4, (.050, .115, .125), 'teal', 2, .20, False), (rx(330) + 7.0, 329.0, 4.3, 5, 3.3, 5.7, (.34, .15, .055), 'rust', 1, .10, False)]: house(h, (x - HX, Y - HY, 0), w, d, wl, tp, colr, nm, fl, fc, sh)
+def lamp(x, Y): q = Vector((x - HX, Y - HY, 0)); h.tube(q, q + Vector((0, 0, 4.6)), .07, POST(), 6); h.tube(q + Vector((0, 0, 4.52)), q + Vector((0, 0, 4.62)), .26, POST(), 6, .10); h.ball(q + Vector((0, 0, 4.35)), .20, BULB(), 6); return q + Vector((0, 0, 4.5))
+quay = lambda Y, k: float(np.interp(Y, ys, [b[0] * (1 - k) + e[0] * k for b, e in zip(back, edge)]))
+l1, l2, l3, l4 = lamp(quay(299, .85), 299), lamp(quay(307, .85), 307), lamp(quay(316, .88), 316), lamp(quay(325, .88), 325); m1, m2 = lamp(left(300) - .4, 300), lamp(left(309) - .4, 309)
+at_ = lambda x, Y, z: Vector((x - HX, Y - HY, z))
+h.garland(l1, m1, 12, .5); h.garland(l2, m2, 12, .5); h.garland(l3, at_(left(320.5) - .6, 319.9, 5.8), 10, .6); h.garland(m2, at_(left(313) - 11.6, 311.8, 5.8), 12, .9); h.garland(l4, at_(rx(330) + 7.0, 328.6, 4.6), 5, .3)
+for d, Y, s_ in ((.42, 303.4, .9), (.34, 304.7, .7), (.52, 304.6, .6), (.5, 321.0, .8)): x = quay(Y, d); h.box((x - HX - s_ / 2, Y - HY - s_ / 2, 0), (x - HX + s_ / 2, Y - HY + s_ / 2, s_), mat('crate', (.27, .185, .10), .3, planks=(2, .2)))
+for x, Y in ((left(311) - 5.6, 311.8), (left(311) - 2.4, 313.6)): # café tables with sunshades
+    q = at_(x, Y, -.1); h.tube(q, q + Vector((0, 0, 2.4)), .035, WHITE(), 4); h.tube(q + Vector((0, 0, .82)), q + Vector((0, 0, .88)), .5, WHITE(), 8); h.tube(q + Vector((0, 0, 2.1)), q + Vector((0, 0, 2.65)), 1.25, mat('shade', (.60, .33, .07)), 8, .05)
 
 # ── the pier the boat comes to, with the flag
 PX, PY = -9, 288.4
@@ -196,11 +183,13 @@ for x in (-6, -3, 0, 3, 6, 8.4):
     for s_ in (-1, 1): p.tube((x, s_ * 1.36, -3.6), (x, s_ * 1.36, .62 if x < 8 else 1.0), .13, POST(), 7); p.tube((x, s_ * 1.36, .62 if x < 8 else 1.0), (x, s_ * 1.36, .70 if x < 8 else 1.08), .15, WHITE(), 7)
 for x in (-4.5, 1.5): p.tube((x, 1.25, 0), (x, 1.25, 2.6), .055, POST(), 5); p.ball((x, 1.25, 2.72), .19, BULB(), 6)
 p.garland((-4.5, 1.25, 2.6), (1.5, 1.25, 2.6), 8, .45); p.garland((1.5, 1.25, 2.6), (4.9, 1.0, 3.6), 5, .3)
-p.tube((4.9, 1.0, 0), (4.9, 1.0, 6.6), .06, WHITE(), 6); p.ball((4.9, 1.0, 6.68), .11, mat('gold', (.60, .34, .08)), 6)
-NAVY = mat('flag', (.022, .036, .075), glow=((1, 1, 1), .10, .05), image=S + 'mark.png'); n = 8; FW, FH = 2.7, 1.8
+p.tube((4.9, 1.0, 0), (4.9, 1.0, 6.6), .06, WHITE(), 6); p.ball((4.9, 1.0, 6.68), .11, mat('gold', (.62, .34, .055), glow=((1, .50, .10), .26, .17)), 6)
+NAVY = mat('flag', (.022, .036, .075), glow=((.3, .5, 1), .05, .02)); n = 8; FW, FH = 2.7, 1.8
 for i in range(n):
-    a = lambda k, z: (4.9 - .06 - FW * k / n, 1.0 + .17 * math.sin(k * 1.05) * (k / n) ** .6, z - .10 * (k / n)); f = p.put([a(i, 4.65), a(i + 1, 4.65), a(i + 1, 4.65 + FH), a(i, 4.65 + FH)], [(3, 2, 1, 0)], NAVY)[0]
-    for lp, (k, v) in zip(f.loops, ((i, 1), (i + 1, 1), (i + 1, 0), (i, 0))): lp[p.logo].uv = (.5 - (k / n - .5) * FW / 1.42, .5 + (v - .5) * FH / 1.42)
+    a = lambda k, z: (4.9 - .06 - FW * k / n, 1.0 + .17 * math.sin(k * 1.05) * (k / n) ** .6, z - .10 * (k / n)); p.fixed.update(p.put([a(i, 4.65), a(i + 1, 4.65), a(i + 1, 4.65 + FH), a(i, 4.65 + FH)], [(3, 2, 1, 0)], NAVY))
+def on_flag(x, y): k = clamp_((.5 - x / FW) * n, 0, n - 1e-6); i = int(k); a = lambda k: Vector((4.9 - .06 - FW * k / n, 1.0 + .17 * math.sin(k * 1.05) * (k / n) ** .6, 4.65 + FH / 2 + y - .10 * (k / n))); return a(i).lerp(a(i + 1), k - i) + Vector((0, -.02, 0))
+clamp_ = lambda v, a, b: max(a, min(b, v))
+p.sign(1.38, on_flag, .17)
 def dinghy(p, at, yaw, colour, name):
     M = turn(yaw, at); st = [(-1.7, .52, .50), (-.8, .74, .44), (.3, .72, .44), (1.2, .46, .52), (1.85, .05, .64)]; m = mat(name, colour, .1)
     for i in range(4):
@@ -238,7 +227,7 @@ def outward(bm, fixed):
 obs = []
 for q in parts:
     outward(q.bm, q.fixed)
-    bmesh.ops.triangulate(q.bm, faces=q.bm.faces[:]); me = bpy.data.meshes.new(q.name); q.bm.to_mesh(me); ob = bpy.data.objects.new(q.name, me); [me.materials.append(m) for m in q.mats]; sc.collection.objects.link(ob); ob.location = q.at if q.name != 'car' else (-60, 60, 1.5); obs.append(ob)
+    bmesh.ops.triangulate(q.bm, faces=q.bm.faces[:]); me = bpy.data.meshes.new(q.name); q.bm.to_mesh(me); me.set_sharp_from_angle(angle=math.radians(38)); ob = bpy.data.objects.new(q.name, me); [me.materials.append(m) for m in q.mats]; sc.collection.objects.link(ob); ob.location = q.at if q.name not in cars.KINDS else (-200 + 12 * len(obs), 60, 60); obs.append(ob)
     me.uv_layers.new(name='atlas'); me.uv_layers.active = me.uv_layers['atlas']; me.uv_layers['atlas'].active_render = True; print(q.name, len(me.polygons), 'tris', [round(v, 1) for v in ob.dimensions])
 vl = bpy.context.view_layer
 def pick(list_): [o.select_set(o in list_) for o in sc.objects]; vl.objects.active = list_[0]
@@ -267,16 +256,17 @@ for name, q in LIGHT.items():
     for e, a, b in GLOWS: e.inputs[1].default_value = a if name == 'night' else b
     bpy.ops.object.bake(type='COMBINED', pass_filter={'EMIT', 'DIRECT', 'INDIRECT', 'DIFFUSE'}); a = np.empty(SIZE * SIZE * 4, 'f4'); im.pixels.foreach_get(a); np.save(S + f'bake-{name}.npy', a.reshape(SIZE, SIZE, 4)[::-1]); print('baked', name)
 # shapes
-out = {}; P, F = [], []; base = 0; first = 0
+out = {}; P, F = [], []; base = 0; first = 0; GLOSS = {'paint': (255, 120), 'glass': (0, 255), 'chrome': (0, 190), 'rim': (0, 90), 'trim': (0, 40)}
 for ob, q in zip(obs, parts):
     me = ob.data; uv = me.uv_layers['atlas'].data; seen = {}; idx = []
+    car = q.name in cars.KINDS; names = [m.name for m in q.mats]; cn = me.corner_normals
     for f in me.polygons:
-        n = f.normal
+        kk = GLOSS.get(names[f.material_index], (0, 0)) if car else (0, 0)
         for li in f.loop_indices:
-            v = me.vertices[me.loops[li].vertex_index].co; u = uv[li].uv; R = lambda t, st: round(t / st) * st; k = (R(v.x * 1500, 8), R(v.y * 1500, 8), R(v.z * 1500, 8), R(u.x * 65535, 16), R((1 - u.y) * 65535, 16), round(n.x * 127), round(n.y * 127), round(n.z * 127))
+            n = cn[li].vector if car else f.normal; v = me.vertices[me.loops[li].vertex_index].co; u = uv[li].uv; R = lambda t, st: round(t / st) * st; k = (R(v.x * 1500, 8), R(v.y * 1500, 8), R(v.z * 1500, 8), R(u.x * 65535, 16), R((1 - u.y) * 65535, 16), round(n.x * 127), round(n.y * 127), round(n.z * 127), *kk)
             if k not in seen: seen[k] = base + len(seen); P.append(k)
             idx.append(seen[k])
     F += idx; out[q.name] = {'from': first, 'count': len(idx), 'at': [round(v, 2) for v in q.at]}; first += len(idx); base += len(seen)
 a = np.array(P); assert np.abs(a[:, :3]).max() < 32767, np.abs(a[:, :3]).max(0) / 1500; assert len(P) < 65536
-b = np.zeros((len(P), 16), 'u1'); b[:, :6] = a[:, :3].astype('<i2').view('u1').reshape(-1, 6); b[:, 8:12] = np.clip(a[:, 3:5], 0, 65535).astype('<u2').view('u1').reshape(-1, 4); b[:, 12:15] = a[:, 5:8].astype('i1').view('u1')
+b = np.zeros((len(P), 16), 'u1'); b[:, :6] = a[:, :3].astype('<i2').view('u1').reshape(-1, 6); b[:, 8:12] = np.clip(a[:, 3:5], 0, 65535).astype('<u2').view('u1').reshape(-1, 4); b[:, 12:15] = a[:, 5:8].astype('i1').view('u1'); b[:, 6:8] = a[:, 8:10]
 b.tofile(S + 'new.pts'); np.array(F, '<u2').tofile(S + 'new.idx'); json.dump({'parts': out, 'fire': [TX + FX, TY + FY, round(1.45 + fz, 2)]}, open(S + 'new.json', 'w')); print(len(P), 'points', len(F) // 3, 'tris', out, fz)

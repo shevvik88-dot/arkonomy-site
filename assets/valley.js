@@ -27,7 +27,7 @@ function grade(rgb, q) {
   const m = y[0] * .2126 + y[1] * .7152 + y[2] * .0722;
   return y.map((v) => clamp(m + (v - m) * q.sat));
 }
-const EARTH = { grass: [.034, .041, .020], dry: [.085, .075, .032], duff: [.012, .017, .010], dirt: [.115, .094, .070], stones: [.062, .058, .051], tar: [.052, .052, .056], line: [.40, .27, .075] };
+const EARTH = { grass: [.034, .041, .020], dry: [.085, .075, .032], duff: [.012, .017, .010], dirt: [.115, .094, .070], stones: [.062, .058, .051], tar: [.050, .050, .053], line: [.46, .30, .07], mark: [.36, .36, .34] };
 const LIT = Object.fromEntries(Object.entries(LOOKS).map(([n, q]) => [n, { fog: grade(q.fog, q), fogs: grade(q.fogs, q), ...Object.fromEntries(Object.entries(EARTH).map(([k, c]) => [k, grade(c.map((v, i) => v * q.light[i]), q)])) }]));
 LIT.night.deep = [.030, .070, .150]; LIT.dawn.deep = [.095, .110, .190]; LIT.sun.deep = [.200, .190, .240];
 
@@ -38,6 +38,9 @@ const HAZE = `uniform vec3 fogA,fogS;uniform float fogK;
 vec4 haze(vec3 p,vec3 e){vec3 v=p-e;float d=length(v);float s=max(0.,v.y/max(d,1.));return vec4(mix(fogA,fogS,pow(s,9.)),1.-exp(-d*fogK*mix(1.25,.5,smoothstep(2.,200.,p.z))));}`;
 const LAMPS = `uniform vec4 lampP[6];uniform vec3 lampC[6];
 vec3 lamplight(vec3 p,vec3 n,float wrap){vec3 c=vec3(0.);for(int i=0;i<6;i++){vec3 l=lampP[i].xyz-p;float d=dot(l,l);c+=lampC[i]*lampP[i].w*max(0.,dot(n,l)/sqrt(d)*(1.-wrap)+wrap)/(1.+d*.055+d*d*.0006);}return c;}`;
+const BEAMS = `uniform vec4 car[5];uniform float beamK;
+float beams(vec3 p){float s=0.;for(int i=0;i<5;i++){vec2 o=p.xy-car[i].xy;float d=length(o)+.01,f=max(0.,dot(o/d,car[i].zw));f*=f;f*=f;s+=f*f*f*smoothstep(2.,6.5,d)*8./(1.+d*.10+d*d*.012);}return s*beamK;}`;
+const LAMPLIT = 'vec3(1.,.84,.60)';
 // two pictures of one thing in different light, mixed as light and not as paint
 const PAIR = `vec4 pair(sampler2D a,sampler2D b,vec2 u,float t){vec4 x=texture2D(a,u),y=texture2D(b,u);return sqrt(mix(x*x,y*y,t));}`;
 
@@ -52,28 +55,30 @@ float ds=length(vec2(tw,up-sunE));float g=exp(-ds*ds*90.)*.13+exp(-ds*12.)*.15;c
 vec4 l=far(landA,landB,.60,1500.,tw,te);c=l.rgb+c*(1.-l.a);c+=sunC*(exp(-ds*ds*110.)*.15+exp(-ds*9.)*.07)*sunK;
 l=far(midA,midB,.30,700.,tw,te);c=l.rgb+c*(1.-l.a);c+=sunC*exp(-ds*ds*70.)*.12*sunK;gl_FragColor=vec4(c,1.);}`;
 
-const GROUND_V = `${SEE}attribute vec3 p;attribute vec3 n;attribute vec2 k;uniform float mirror;varying vec3 w,nn;varying vec2 q;void main(){w=p;nn=n;q=k;vec3 o=p;if(mirror>0.)o.z=-o.z;gl_Position=see(o);}`;
-const GROUND_F = `precision highp float;varying vec3 w,nn;varying vec2 q;uniform vec3 eye,sunward,grass,dry,duff,dirt,stones;uniform float mirror;uniform sampler2D grain;${HAZE}${LAMPS}
+const GROUND_V = `${SEE}${BEAMS}varying float bm;attribute vec3 p;attribute vec3 n;attribute vec2 k;uniform float mirror;varying vec3 w,nn;varying vec2 q;void main(){w=p;nn=n;q=k;bm=beams(p);vec3 o=p;if(mirror>0.)o.z=-o.z;gl_Position=see(o);}`;
+const GROUND_F = `precision highp float;varying float bm;varying vec3 w,nn;varying vec2 q;uniform vec3 eye,sunward,grass,dry,duff,dirt,stones;uniform float mirror;uniform sampler2D grain;${HAZE}${LAMPS}
 void main(){if(mirror>0.&&w.z<0.)discard;float a=texture2D(grain,w.xy*.21).b,b=texture2D(grain,w.xy*.027).b,c1=texture2D(grain,w.xy*.83).b,e=a*.6+c1*.4;vec3 n=normalize(nn);
 vec3 c=mix(grass,dry,clamp((b-.42)*2.2+.35*(a-.5),0.,1.)*.8);c*=.52+.96*e;c=mix(c,duff*(.6+.8*e),q.y*.82);
 float z=w.z+(a-.5)*.9;c=mix(stones*(.35+1.3*c1),c,smoothstep(.45,1.15,z));float r=smoothstep(.35,.75,q.x+(a-.5)*.5);c=mix(c,dirt*(.55+.9*e),r);
-c*=clamp(.80+.55*(dot(n,sunward)-.45),.45,1.35);c*=mix(.38,1.,smoothstep(-.02,.34,w.z));vec3 l=lamplight(w+vec3(0.,0.,.2),n,.25);c=c*(1.+1.6*l)+l*.050*(.5+e);
+c*=clamp(.80+.55*(dot(n,sunward)-.45),.45,1.35);c*=mix(.38,1.,smoothstep(-.02,.34,w.z));vec3 l=lamplight(w+vec3(0.,0.,.2),n,.25)+bm*${LAMPLIT}*.8;c=c*(1.+1.6*l)+l*.050*(.5+e);
 vec4 f=haze(w,eye);gl_FragColor=vec4(mix(c,f.rgb,f.a),1.);}`;
 
-const PLANT_V = `${SEE}attribute vec3 p;attribute vec4 k;attribute vec2 a;uniform float mirror,t;varying vec2 uv;varying vec4 f;varying vec3 lamp;varying float shade,low,hgt,tree;${HAZE}${LAMPS}
+const PLANT_V = `${SEE}attribute vec3 p;attribute vec4 k;attribute vec2 a;uniform float mirror,t;varying vec2 uv;varying vec4 f;varying vec3 lamp;varying float shade,low,hgt,tree;${HAZE}${LAMPS}${BEAMS}
 void main(){tree=step(k.x,5.5);float h=tree>.5?k.y/10.:k.y/40.,wd=h*(tree>.5?.5:.75);vec3 b=vec3(p.x/70.,p.y/55.,p.z/200.);float c=tree>.5?k.x:k.x-6.;float u=k.w>.5?1.-a.x:a.x;
 uv=tree>.5?vec2((c+u)/6.,(1.-a.y)*.6655+.0005):vec2((c+u)/8.,.6675+(1.-a.y)*.3315);low=a.y;shade=k.z/230.;float s=sin(t*.9+b.x*.7+b.y*.3)*a.y*a.y;
-vec3 o=b;o.xy+=dir*((a.x-.5)*wd+s*(tree>.5?.010*h:.035));o.z+=a.y*h;hgt=o.z;f=haze(b+vec3(0.,0.,h*.4),eye);lamp=lamplight(b+vec3(0.,-.5,h*a.y*.6),vec3(0.,-1.,0.),.55);if(mirror>0.)o.z=-o.z;gl_Position=see(o);}`;
+vec3 o=b;o.xy+=dir*((a.x-.5)*wd+s*(tree>.5?.010*h:.035));o.z+=a.y*h;hgt=o.z;f=haze(b+vec3(0.,0.,h*.4),eye);lamp=lamplight(b+vec3(0.,-.5,h*a.y*.6),vec3(0.,-1.,0.),.55)+beams(b)*${LAMPLIT}*.35*exp(-a.y*h*.5);if(mirror>0.)o.z=-o.z;gl_Position=see(o);}`;
 const PLANT_F = `precision highp float;varying vec2 uv;varying vec4 f;varying vec3 lamp;varying float shade,low,hgt,tree;uniform sampler2D one,two;uniform float g,mirror;${PAIR}
 void main(){if(mirror>0.&&hgt<0.)discard;vec4 c=pair(one,two,uv,g);if(c.a<.03)discard;c*=tree>.5?1.:smoothstep(0.,.06,low)*smoothstep(-.04,.10,hgt);c.rgb*=shade*mix(tree>.5?.42:.62,1.,smoothstep(0.,.55,low));c.rgb=c.rgb*(1.+2.2*lamp)+lamp*c.a*.045;c.rgb=mix(c.rgb,f.rgb*c.a,f.a);gl_FragColor=c;}`;
 
 // Boat, lanterns, houses: shapes with recorded light, turned and rocked by the page.
-const BODY_V = `${SEE}attribute vec3 p;attribute vec2 k;attribute vec2 a;attribute vec3 n;uniform mat3 rot,was;uniform vec3 at,sunward;uniform float unit,t,swing,mirror,boat;varying vec2 uv;varying float up,lit;varying vec3 w,nn;
+const BODY_V = `${SEE}attribute vec3 p;attribute vec2 k;attribute vec2 a;attribute vec3 n;uniform mat3 rot,was;uniform vec3 at,sunward;uniform float unit,t,swing,mirror,boat,shine;varying vec2 uv,kk;varying float up,lit;varying vec3 w,nn;
 void main(){vec3 q=p*unit;if(boat>0.){float s=swing*k.x,c=cos(s);s=sin(s);vec2 m=q.xy-vec2(0.,${MAST});q.xy=vec2(m.x*c-m.y*s,m.x*s+m.y*c)+vec2(0.,${MAST});
 if(k.y>.495){float g=(k.y-.5)*2.;q.y+=g*.16*sin(t*6.5-g*6.);q.z+=g*.05*sin(t*5.1-g*4.);}else q+=n*k.y*(.11*sin(t*1.9+q.z*1.3)+.05*sin(t*4.3-q.z*2.1+q.x*2.));}
-vec3 o=rot*q+at;up=o.z;w=o;nn=rot*n;lit=dot(nn,sunward)-dot(was*n,sunward);if(mirror>0.)o.z=-o.z;uv=a;gl_Position=see(o);}`;
-const BODY_F = `precision highp float;varying vec2 uv;varying float up,lit;varying vec3 w,nn;uniform vec3 eye;uniform sampler2D one,two;uniform float g,t,afloat,mirror,calm;${HAZE}${PAIR}
+kk=k*shine;vec3 o=rot*q+at;up=o.z;w=o;nn=rot*n;lit=dot(nn,sunward)-dot(was*n,sunward);if(mirror>0.)o.z=-o.z;uv=a;gl_Position=see(o);}`;
+const BODY_F = `precision highp float;uniform vec3 tint,sunC,sunDir;uniform float sunK;varying vec2 uv,kk;varying float up,lit;varying vec3 w,nn;uniform vec3 eye;uniform sampler2D one,two;uniform float g,t,afloat,mirror,calm;${HAZE}${PAIR}
 void main(){float h=up;if(afloat>0.){h-=.035*sin(w.x*3.1+t*1.7)+.028*sin(w.y*4.3-t*2.1+w.x);if(h<0.)discard;}else if(mirror>0.&&up<0.)discard;vec3 c=pair(one,two,uv,g).rgb;c*=mix(vec3(1.),vec3(.74,.70,.68),calm*smoothstep(.2,.5,c.g-c.r));c*=1.+clamp(lit,-.7,.9)*mix(.55,.45,g);
+if(kk.y>0.){c*=mix(vec3(1.),tint,kk.x);vec3 v=normalize(w-eye),n=normalize(nn);n=dot(n,v)>0.?-n:n;vec3 r=reflect(v,n);float f=.045+.955*pow(1.-max(0.,dot(-v,n)),5.);
+vec3 sky=mix(mix(fogA,fogS,pow(max(0.,r.y),3.)),fogA*vec3(.62,.72,1.),smoothstep(.05,.8,r.z))*1.35;sky*=smoothstep(-.10,.08,r.z)*.92+.08;c=mix(c,sky,min(.95,f*kk.y*2.2));c+=sunC*pow(max(0.,dot(r,sunDir)),90.)*sunK*kk.y*.9;}
 if(afloat>0.){c*=mix(.45,1.,smoothstep(0.,.17,h));c+=mix(vec3(.30,.36,.50),vec3(.9,.7,.55),g)*exp(-h*h*1600.)*(.30+.30*sin(w.x*9.+w.y*7.+t*2.));}vec4 f=haze(w,eye);gl_FragColor=vec4(mix(c,f.rgb,f.a),1.);}`;
 
 const WATER_V = `${SEE}attribute vec2 a;varying vec3 w;void main(){float y=eye.y+2.5+a.y*a.y*a.y*980.;float r=30.+(y-eye.y)*1.1;w=vec3(eye.x+(a.x*2.-1.)*r,y,0.);gl_Position=see(w);}`;
@@ -93,14 +98,14 @@ for(int i=0;i<6;i++){vec3 l=lampP[i].xyz-w;float q=dot(l,l);l/=sqrt(q);col+=lamp
 col+=mix(vec3(.34,.44,.60),vec3(1.,.86,.72),g)*wk*(.35+1.1*abs(s.x+s.y));
 vec4 f=haze(w,eye);gl_FragColor=vec4(mix(col,f.rgb,f.a*.85),1.);}`;
 
-// The road along the left bank, with the light the car throws ahead of it.
+// The road along the left bank: two lanes, soft shoulders, the shade under every car and its lights ahead.
 const ROAD_V = `${SEE}attribute vec3 p;attribute vec2 k;uniform float mirror;varying vec3 w;varying vec2 q;void main(){w=p;q=k;vec3 o=p;if(mirror>0.)o.z=-o.z;gl_Position=see(o);}`;
-const ROAD_F = `precision highp float;varying vec3 w;varying vec2 q;uniform vec3 eye,tar,line,dirt;uniform vec4 car;uniform float g;uniform sampler2D grain;${HAZE}${LAMPS}
-void main(){float a=texture2D(grain,w.xy*.21).b,b=texture2D(grain,w.xy*.9).b,x=abs(q.x);float edge=1.-smoothstep(2.15,2.6,x+(a-.5)*.9);if(edge<.02)discard;
-vec3 c=mix(tar*(.62+.75*b),dirt*(.5+.8*b),smoothstep(1.75,2.05,x+(a-.5)*.25));float px=fwidth_(w);
-float dash=smoothstep(.13+px,.10,x)*smoothstep(.0,.25,sin(q.y*1.05)+.25);float side=smoothstep(.09+px,.05,abs(x-1.62));c=mix(c,line*1.15,max(dash,side*.55)*(.75+.35*a));
-vec3 l=lamplight(w+vec3(0.,0.,.2),vec3(0.,0.,1.),.25);vec2 o=w.xy-car.xy;float d=length(o),f=max(0.,dot(o/max(d,.1),car.zw));l+=vec3(1.,.82,.55)*pow(f,14.)*smoothstep(1.5,5.,d)*(9./(1.+d*.10+d*d*.012))*mix(1.,.12,g)*.62;
-c=c*(1.+1.6*l)+l*.050*(.5+b);vec4 h=haze(w,eye);gl_FragColor=vec4(mix(c,h.rgb,h.a),1.)*edge;}`.replace('fwidth_(w)', 'length(w-eye)*.0016');
+const ROAD_F = `precision highp float;varying vec3 w;varying vec2 q;uniform vec3 eye,tar,line,mark,dirt;uniform sampler2D grain;${HAZE}${LAMPS}${BEAMS}
+void main(){float a=texture2D(grain,w.xy*.21).b,b=texture2D(grain,w.xy*.9).b,x=abs(q.x),far=length(w-eye),px=far*.0015;float edge=(1.-smoothstep(4.1,4.7,x+(a-.5)*1.1))*(1.-smoothstep(505.,532.,q.y));if(edge<.02)discard;
+float track=exp(-pow((abs(x-1.65)-.78)*3.2,2.));vec3 c=tar*(.66+.62*b)*(.90+.25*a)*(1.-.13*track);c=mix(c,dirt*(.5+.8*b),smoothstep(3.55,3.9,x+(a-.5)*.3));
+float fine=1./(1.+px*5.),dash=smoothstep(.075+px,.055-px*.2,x)*smoothstep(-.1,.1,sin(q.y*.70)+.15);float side=smoothstep(.065+px,.045-px*.2,abs(x-3.28));c=mix(c,line,dash*(.80+.3*a)*fine);c=mix(c,mark,side*(.62+.4*a)*fine);
+for(int i=0;i<5;i++){vec2 o=w.xy-car[i].xy;vec2 u=vec2(dot(o,car[i].zw),dot(o,vec2(car[i].w,-car[i].z)));c*=1.-.72*smoothstep(3.1,1.9,abs(u.x))*smoothstep(1.35,.65,abs(u.y));}
+vec3 l=lamplight(w+vec3(0.,0.,.2),vec3(0.,0.,1.),.25)+beams(w)*${LAMPLIT};c=c*(1.+1.6*l)+l*.050*(.5+b);vec4 h=haze(w,eye);gl_FragColor=vec4(mix(c,h.rgb,h.a),1.)*edge;}`;
 
 // A live flame: a card that always faces the camera, its tongues are noise running up.
 const FIRE_V = `${SEE}attribute vec2 a;uniform vec3 at;uniform float mirror;varying vec2 uv;void main(){uv=a;vec3 o=at;o.xy+=dir*(a.x-.5)*3.2;o.z+=a.y*3.6;if(mirror>0.)o.z=-o.z;gl_Position=see(o);}`;
@@ -111,7 +116,7 @@ vec3 col=mix(vec3(.95,.22,.03),vec3(1.,.60,.13),f*(1.-y*.75));col=mix(col,vec3(1
 for(int i=0;i<7;i++){float k=float(i),q=fract(t*(.22+.035*k)+k*.37);vec2 s=vec2((fract(k*.618)-.5)*.5+sin(q*7.+k*2.)*.16*q,.16+q*.80);vec2 d=(uv*vec2(2.,1.)-vec2(1.,0.)-s)*vec2(1.6,3.6);float e=exp(-dot(d,d)*900.)*(1.-q)*1.6;col+=vec3(1.,.55,.18)*e;al=max(al,min(1.,e));}
 gl_FragColor=vec4(col*al,al*.72);}`;
 
-const GLOW_V = `attribute vec2 a;uniform vec4 box;varying vec2 uv;void main(){uv=a;gl_Position=vec4(box.xy+a*box.zw,0.,1.);}`;
+const GLOW_V = `attribute vec2 a;uniform vec4 box;uniform float z;varying vec2 uv;void main(){uv=a;gl_Position=vec4(box.xy+a*box.zw,z,1.);}`;
 const GLOW_F = `precision mediump float;varying vec2 uv;uniform vec4 tint;void main(){vec2 d=uv*2.-1.;float r=dot(d,d),g=max(0.,1.-r);gl_FragColor=vec4(tint.rgb*tint.a*(g*g*g*.42+exp(-r*24.)*.50),0.);}`;
 
 const turned = (yaw, pitch, roll) => { // z · x · y, by columns
@@ -170,12 +175,15 @@ export function layNames(items, boat, width) {
 }
 
 // Where the buildings of the set stand; `like` reuses a building in another place.
-const PLACES = [{ like: 'house', x: -25, y: 112, z: 1.6 }, { like: 'yard' }, { like: 'tent' }, { like: 'pier' }, { like: 'town' }, { like: 'light' }, { like: 'house', x: 27, y: 240, z: 1.6, turn: -.98 }];
+const PLACES = [{ like: 'house', x: -29, y: 122, z: 1.6 }, { like: 'yard' }, { like: 'tent' }, { like: 'pier' }, { like: 'town' }, { like: 'light' }, { like: 'house', x: 27, y: 240, z: 1.6, turn: -.98 },
+  { like: 'pickup', x: -23.2, y: 111.2, z: 1.5, turn: .75, tint: [.20, .27, .36] }, { like: 'sedan', x: -34.5, y: 308.6, z: 1.42, turn: -1.1, tint: [.62, .60, .56] }];
 const FIRE = [16, 160.5, 1.33]; // the camp fire
-const GATE = 105, STOP = 296; // the car waits by the house, then drives along with the boat to the harbour
+// Traffic: each car runs on by itself, up the river on the right, down it on the left. [kind, colour, direction, where it starts]
+const CARS = [['sedan', [.82, .10, .08], 1, 92], ['suv', [.92, .93, .95], 1, 214], ['pickup', [.16, .22, .30], 1, 352], ['sedan', [.42, .45, .49], 1, 470], ['suv', [.13, .15, .18], -1, 158], ['sedan', [.93, .92, .89], -1, 262], ['pickup', [.60, .13, .09], -1, 400], ['suv', [.20, .33, .52], -1, 515]];
+const LANE = 1.68, PACE = 9.5, ROAD = [-46, 530]; // metres from the middle, metres a second, the stretch they run on
 // Lights that fall on the banks and the water around them.
 // x, y, height, strength, colour, how wide the glow is, whether it flickers
-const HEARTHS = [[-19.5, 106.5, 3.2, 26, [1, .58, .24], 6], [21, 240, 3.2, 24, [1, .58, .24], 6], [16, 160.5, 2.1, 20, [1, .46, .14], 5.5, 1], [-7.5, 289.6, 3.9, 18, [1, .62, .26], 4], [-19, 308, 5, 30, [1, .60, .26], 9], [15.5, 318, 12.1, 16, [1, .76, .42], 9]];
+const HEARTHS = [[-23.5, 116.5, 3.2, 26, [1, .58, .24], 6], [21, 240, 3.2, 24, [1, .58, .24], 6], [16, 160.5, 2.1, 20, [1, .46, .14], 5.5, 1], [-7.5, 289.6, 3.9, 18, [1, .62, .26], 4], [-21, 308, 5, 30, [1, .60, .26], 9], [15.5, 318, 12.1, 16, [1, .76, .42], 9]];
 
 export async function openValley(canvas) {
   const gl = canvas.getContext('webgl', { alpha: false, antialias: true, powerPreference: 'low-power' });
@@ -227,13 +235,14 @@ export async function openValley(canvas) {
     for (const [k, m] of [['boat', boat], ['props', props], ['harbour', harbour]]) { const i = bytes(m.faces); B[k] = buffer(bytes(m.points)); B[`${k}I`] = buffer(i, gl.ELEMENT_ARRAY_BUFFER); B[`${k}N`] = i.length / 2; }
     B.parts = Object.fromEntries([['props', props], ['harbour', harbour]].flatMap(([set, m]) => Object.entries(m.parts).map(([k, v]) => [k, { ...v, set }])));
     // the road: a strip with soft sides
-    const way = land.road, rv = []; way.forEach(([y, x, z], j) => { const [a, b] = [way[Math.max(0, j - 1)], way[Math.min(way.length - 1, j + 1)]], m = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (b[0] - a[0]) / m, ny = -(b[1] - a[1]) / m; for (const s of [-2.6, 2.6]) rv.push(x + nx * s, y + ny * s, z + .02, s, y); });
+    const way = land.road, rv = []; way.forEach(([y, x, z], j) => { const [a, b] = [way[Math.max(0, j - 1)], way[Math.min(way.length - 1, j + 1)]], m = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (b[0] - a[0]) / m, ny = -(b[1] - a[1]) / m; for (const s of [-5, 5]) rv.push(x + nx * s, y + ny * s, z + .02, s, y); });
     B.road = buffer(new Float32Array(rv)); B.roadN = way.length * 2; B.way = way;
   }
   const ready = Promise.all([shapes(), pics('night')]).then(() => { B.ready = true; api.changed?.(); Promise.all([pics('dawn'), pics('sun')]).then(() => { B.lit = true; api.changed?.(); }, () => {}); });
   ready.catch(() => {});
 
   const bind = (pr, list) => { gl.useProgram(pr.p); list.forEach(([n, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(pr.u(n), i); }); };
+  let clock = 0, seenAt = null; // the traffic's own time: it stands while nothing is drawn, so cars never jump
   let glass = null; // what the water mirrors, drawn at half size
   const mirrorOf = (W, H) => {
     if (glass && glass.w === W && glass.h === H) return glass;
@@ -275,31 +284,36 @@ export async function openValley(canvas) {
       const pose = turned(yaw, .022 * Math.sin(now * 1.25 + .7) + .012 * Math.sin(now * 2.1) + .03 * quick, .045 + .038 * Math.sin(now * .95) + .02 * Math.sin(now * 1.63 + 2) + .07 * quick);
       const spot = [bx + .12 * Math.sin(now * .37), by, .09 + .05 * Math.sin(now * 1.15)], stern = [0, 1, 2].map((i) => spot[i] + pose[i] * -.62 + pose[3 + i] * -2.86 + pose[6 + i] * 1.58);
       const flick = 1 + .16 * Math.sin(now * 9.1) * Math.sin(now * 5.3 + 1) + .10 * Math.sin(now * 15.7 + 2);
-      // the car: waits by the gate, starts gently, keeps ahead of the boat and stops at the harbour
-      const lead = lerp(30, 64, tall), ease = (v) => (v <= 0 ? 0 : v < 14 ? v * v / 28 : v - 7), cy = STOP - ease(STOP - 7 - (GATE + ease(by + lead - GATE)) + 7);
-      const onRoad = (y) => { const r = B.way; let i = 1; while (i < r.length - 1 && r[i][0] < y) i++; const a = r[i - 1], b = r[i], k = clamp((y - a[0]) / (b[0] - a[0])); return [lerp(a[1], b[1], k), lerp(a[2], b[2], k)]; };
-      const [ra, za] = onRoad(cy - 2.2), [rb, zb] = onRoad(cy + 2.2), turnC = -Math.atan((rb - ra) / 4.4), side = [Math.cos(turnC), Math.sin(turnC)], ahead = [-side[1], side[0]], carAt = [(ra + rb) / 2 + side[0] * .85, cy + side[1] * .85, (za + zb) / 2 + .03], beam = [carAt[0] + ahead[0] * 6, carAt[1] + ahead[1] * 6, carAt[2] + 1];
+      if (!s.still) { if (seenAt !== null) clock += clamp(s.now - seenAt, 0, .12); seenAt = s.now; }
+      const onRoad = (y) => { const r = B.way; let a = 0, b = r.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (r[m][0] < y) a = m; else b = m; } const k = clamp((y - r[a][0]) / (r[b][0] - r[a][0])); return [lerp(r[a][1], r[b][1], k), lerp(r[a][2], r[b][2], k)]; };
+      const traffic = CARS.map(([kind, tint, way_, from], i) => {
+        const long = ROAD[1] - ROAD[0], y = ROAD[0] + (((from - ROAD[0] + way_ * (PACE * clock + 5 * Math.sin(clock * .11 + i * 2))) % long) + long) % long, [ra, za] = onRoad(y - 2), [rb, zb] = onRoad(y + 2);
+        const m = Math.hypot(rb - ra, 4), ahead = [way_ * (rb - ra) / m, way_ * 4 / m], right = [ahead[1], -ahead[0]];
+        return { kind, tint, y, up: way_ > 0, ahead, right, at: [(ra + rb) / 2 + right[0] * LANE, y + right[1] * LANE, (za + zb) / 2 + .03], rot: turned(-Math.atan((rb - ra) / 4) + (way_ > 0 ? 0 : Math.PI), way_ * Math.atan((zb - za) / 4), 0) };
+      }).filter((c) => c.y > ey - 12 && c.y < ey + 360).sort((a, b) => a.y - b.y);
+      const carsP = new Float32Array(20).fill(-900); traffic.slice(0, 5).forEach((c, i) => carsP.set([c.at[0], c.at[1], ...c.ahead], i * 4));
       const AMBER = [1, .60, .22], GREEN = [.19, .66, .44];
       const lights = s.lamps.map((l, i) => { const y = api.along(l.p), k = l.size || 1, z = .05 * Math.sin(now * 1.1 + i * 2.1); return { x: middle(y) + l.side * OUT, y, z, k, paid: l.paid, turn: Math.sin(now * .8 + i) * .03, i }; });
       const glows = [...lights.map((l) => ({ at: [l.x, l.y, 2.05 * l.k + l.z], e: (l.paid ? .55 : 1.0) * (.45 + .55 * night) * l.k, c: l.paid ? GREEN : AMBER })), { at: stern, e: .35 * (.4 + .6 * night), c: AMBER }, ...HEARTHS.map(([x, y, z, e, c, , live]) => ({ at: [x, y, z], e: e / 9 * (.25 + .75 * night) * (live ? flick : 1), c }))]
-        .concat({ at: beam, e: .5 * (.15 + .85 * night), c: [1, .82, .55] }).filter((g) => g.at[1] > ey - 4).sort((a, b) => a.at[1] - b.at[1]).slice(0, 6);
+        .filter((g) => g.at[1] > ey - 4).sort((a, b) => a.at[1] - b.at[1]).slice(0, 6);
       const lampP = new Float32Array(24), lampC = new Float32Array(18); lampP.fill(-900); glows.forEach((g, i) => { lampP.set([...g.at, g.e], i * 4); lampC.set(g.c, i * 3); });
 
       const sunE = lerp(-.03, .116, smooth(.42, 1, dawn)), sunK = smooth(.40, .75, dawn), sunC = [1, .72, .38], keyN = [-.485, -.621, .616], keyS = [0, .995, .098], ks = smooth(.3, .7, dawn), sunward = keyN.map((v, i) => lerp(v, keyS[i], ks));
       const common = (pr, mirror) => {
         gl.uniform3f(pr.u('eye'), ex, ey, ez); gl.uniform2f(pr.u('dir'), cs, sn); gl.uniform4f(pr.u('lens'), ...lens); gl.uniform1f(pr.u('mirror'), mirror ? 1 : 0); gl.uniform1f(pr.u('t'), now); gl.uniform1f(pr.u('g'), dawn);
-        gl.uniform3f(pr.u('fogA'), ...both('fog')); gl.uniform3f(pr.u('fogS'), ...both('fogs')); gl.uniform1f(pr.u('fogK'), 1 / 1500); gl.uniform3f(pr.u('sunward'), ...sunward); gl.uniform4fv(pr.u('lampP[0]'), lampP); gl.uniform3fv(pr.u('lampC[0]'), lampC);
+        gl.uniform3f(pr.u('fogA'), ...both('fog')); gl.uniform3f(pr.u('fogS'), ...both('fogs')); gl.uniform1f(pr.u('fogK'), 1 / 1500); gl.uniform3f(pr.u('sunward'), ...sunward); gl.uniform4fv(pr.u('lampP[0]'), lampP); gl.uniform3fv(pr.u('lampC[0]'), lampC); gl.uniform4fv(pr.u('car[0]'), carsP); gl.uniform1f(pr.u('beamK'), .62 * lerp(1, .10, smooth(.2, .9, dawn)));
       };
       const flat = () => { gl.bindBuffer(gl.ARRAY_BUFFER, quad); attrs([[2, gl.FLOAT, false, 0]], 8); };
-      const body = (which, pics_, { rot, was, spot: o, unit, swing = 0, boat = 0, afloat = 0, calm = 0, from = 0, count }, mirror) => {
+      const body = (which, pics_, { rot, was, spot: o, unit, swing = 0, boat = 0, afloat = 0, calm = 0, from = 0, count, tint = null }, mirror) => {
         bind(P.body, [['one', T[`${pics_}-night`]], ['two', T[`${pics_}-sun`] || T[`${pics_}-night`]]]); common(P.body, mirror);
         gl.bindBuffer(gl.ARRAY_BUFFER, B[which]); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B[`${which}I`]); attrs([[3, gl.SHORT, false, 0], [2, gl.UNSIGNED_BYTE, true, 6], [2, gl.UNSIGNED_SHORT, true, 8], [3, gl.BYTE, true, 12]], 16);
-        gl.uniformMatrix3fv(P.body.u('rot'), false, rot); gl.uniformMatrix3fv(P.body.u('was'), false, was || rot); gl.uniform3f(P.body.u('at'), ...o); gl.uniform1f(P.body.u('unit'), unit); gl.uniform1f(P.body.u('swing'), swing); gl.uniform1f(P.body.u('boat'), boat); gl.uniform1f(P.body.u('afloat'), afloat); gl.uniform1f(P.body.u('calm'), calm);
+        gl.uniformMatrix3fv(P.body.u('rot'), false, rot); gl.uniformMatrix3fv(P.body.u('was'), false, was || rot); gl.uniform3f(P.body.u('at'), ...o); gl.uniform1f(P.body.u('unit'), unit); gl.uniform1f(P.body.u('swing'), swing); gl.uniform1f(P.body.u('boat'), boat); gl.uniform1f(P.body.u('afloat'), afloat); gl.uniform1f(P.body.u('calm'), calm); gl.uniform1f(P.body.u('shine'), tint ? 1 : 0);
+        if (tint) { gl.uniform3f(P.body.u('tint'), ...tint); gl.uniform3f(P.body.u('sunC'), ...sunC); gl.uniform1f(P.body.u('sunK'), sunK); gl.uniform3f(P.body.u('sunDir'), 0, 1, sunE); }
         gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, from * 2);
       };
-      const halo = (p, r, rgb, a, mirror) => {
+      const halo = (p, r, rgb, a, mirror, hidden = false) => { // hidden: things in front of the light cover it
         const q = at(p[0], p[1], mirror ? -p[2] : p[2]); if (q.d < 3) return; const R = r * q.m;
-        gl.useProgram(P.glow.p); flat(); gl.uniform4f(P.glow.u('tint'), ...rgb, a * smooth(3, 9, q.d)); gl.uniform4f(P.glow.u('box'), (q.x - R) / w * 2 - 1, 1 - (q.y + R) / h * 2, R * 4 / w, R * 4 / h); gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.DEPTH_TEST);
+        gl.useProgram(P.glow.p); flat(); gl.uniform4f(P.glow.u('tint'), ...rgb, a * smooth(3, 9, q.d)); gl.uniform4f(P.glow.u('box'), (q.x - R) / w * 2 - 1, 1 - (q.y + R) / h * 2, R * 4 / w, R * 4 / h); gl.uniform1f(P.glow.u('z'), hidden ? 1.001334 - 4.00267 / (q.d - .5) : 0); gl.depthMask(false); if (!hidden) gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       };
       // plants are sorted far to near: a stretch of the river is a stretch of the list
       const upTo = (list, y) => { let a = 0, b = list.y.length; while (a < b) { const m = (a + b) >> 1; if (list.y[m] > y) a = m + 1; else b = m; } return a; };
@@ -309,7 +323,7 @@ export async function openValley(canvas) {
         gl.bindBuffer(gl.ARRAY_BUFFER, B.plants); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, list.i); attrs([[3, gl.SHORT, false, 0], [4, gl.UNSIGNED_BYTE, false, 6], [2, gl.UNSIGNED_BYTE, false, 10]], 12);
         gl.depthMask(false); gl.drawElements(gl.TRIANGLES, (b - a) * 6, gl.UNSIGNED_SHORT, a * 12); gl.depthMask(true);
       };
-      const things = [...lights.filter((l) => l.y > ey + 3 && l.y < ey + 420), { boat: true, y: by }].sort((a, b) => b.y - a.y);
+      const things = [...lights.filter((l) => l.y > ey + 3 && l.y < ey + 420), { boat: true, y: by }, ...traffic.filter((c) => c.y > ey + 5).map((c) => ({ car: c, y: c.y }))].sort((a, b) => b.y - a.y);
 
       const pass = (mirror) => {
         gl.enable(gl.DEPTH_TEST); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.BLEND); gl.depthMask(false);
@@ -318,10 +332,10 @@ export async function openValley(canvas) {
         gl.uniform1f(P.back.u('mixt'), mixt); gl.uniform1f(P.back.u('stars'), .8 * (1 - smooth(0, .35, dawn))); gl.uniform1f(P.back.u('sunE'), sunE); gl.uniform1f(P.back.u('sunK'), sunK); gl.uniform3f(P.back.u('sunC'), ...sunC); gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
         bind(P.ground, [['grain', T.grain]]); common(P.ground, mirror); for (const n of ['grass', 'dry', 'duff', 'dirt', 'stones']) gl.uniform3f(P.ground.u(n), ...both(n));
         gl.bindBuffer(gl.ARRAY_BUFFER, B.ground); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.groundI); attrs([[3, gl.FLOAT, false, 0], [3, gl.FLOAT, false, 12], [2, gl.UNSIGNED_BYTE, true, 24]], 28); gl.drawElements(gl.TRIANGLES, B.groundN, gl.UNSIGNED_SHORT, 0);
-        for (const q of PLACES) { const b = B.parts[q.like], y = q.y ?? b.at[1]; if (y > ey - 14) body(b.set, b.set, { rot: turned(q.turn || 0, 0, 0), spot: [q.x ?? b.at[0], y, q.z ?? b.at[2]], unit: 1 / 1500, from: b.from, count: b.count }, mirror); }
-        if (carAt[1] > ey) body('harbour', 'harbour', { rot: turned(turnC, Math.atan((zb - za) / 4.4), 0), was: turned(0, 0, 0), spot: carAt, unit: 1 / 1500, from: B.parts.car.from, count: B.parts.car.count }, mirror);
+        for (const q of PLACES) { const b = B.parts[q.like], y = q.y ?? b.at[1]; if (y > ey - 14) body(b.set, b.set, { rot: turned(q.turn || 0, 0, 0), spot: [q.x ?? b.at[0], y, q.z ?? b.at[2]], unit: 1 / 1500, from: b.from, count: b.count, tint: q.tint }, mirror); }
+        if (!mirror) for (const c of traffic) if (c.y > ey + 2) { const b = B.parts[c.kind]; body('harbour', 'harbour', { rot: c.rot, was: turned(0, 0, 0), spot: c.at, unit: 1 / 1500, from: b.from, count: b.count, tint: c.tint }, mirror); }
         if (!mirror) {
-          bind(P.road, [['grain', T.grain]]); common(P.road, false); for (const n of ['tar', 'line', 'dirt']) gl.uniform3f(P.road.u(n), ...both(n)); gl.uniform4f(P.road.u('car'), carAt[0], carAt[1], ...ahead);
+          bind(P.road, [['grain', T.grain]]); common(P.road, false); for (const n of ['tar', 'line', 'mark', 'dirt']) gl.uniform3f(P.road.u(n), ...both(n));
           gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindBuffer(gl.ARRAY_BUFFER, B.road); attrs([[3, gl.FLOAT, false, 0], [2, gl.FLOAT, false, 12]], 20); gl.drawArrays(gl.TRIANGLE_STRIP, 0, B.roadN); gl.disable(gl.BLEND);
         }
         if (!mirror) {
@@ -332,7 +346,10 @@ export async function openValley(canvas) {
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); const list = mirror ? B.list.trees : B.list.all, endAt = upTo(list, ey + 4); let done = upTo(list, ey + (mirror ? 330 : 520));
         for (const o of things) {
           const to = Math.min(endAt, upTo(list, o.y)); plants(list, done, to, mirror); done = Math.max(done, to);
-          if (o.boat) {
+          if (o.car) { // tail lights of those going our way, headlights of those coming
+            const c = o.car, q = (l, x, z) => [c.at[0] + c.right[0] * x + c.ahead[0] * l, c.at[1] + c.right[1] * x + c.ahead[1] * l, c.at[2] + z], [l, z, r, rgb, a] = c.up ? [-2.45, .85, .62, [1, .09, .04], .30 + .60 * night] : [2.5, .66, 1.7, [1, .88, .66], .30 + .70 * night];
+            if (mirror) halo(q(l, 0, z), r * 1.7, rgb, a * .8, true, true); else for (const x of [-.66, .66]) halo(q(l, x, z), r, rgb, a, false, true);
+          } else if (o.boat) {
             body('boat', 'boat', { rot: pose, was: turned(BAKED.yaw, 0, BAKED.roll), spot, unit: 1 / 4000, boat: 1, afloat: 1, swing: .07 * Math.sin(now * .55) + clamp(yaw * .4, -.16, .16) - .08 * quick, count: B.boatN }, mirror);
             halo(stern, 1.4, AMBER, .18 + .50 * night, mirror);
           } else {
@@ -343,7 +360,6 @@ export async function openValley(canvas) {
         plants(list, done, endAt, mirror);
         if (FIRE[1] > ey + 2) { bind(P.fire, [['grain', T.grain]]); common(P.fire, mirror); gl.uniform3f(P.fire.u('at'), ...FIRE); flat(); gl.depthMask(false); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.depthMask(true); }
         for (const [x, y, z, , c, r, live] of HEARTHS) if (y > ey + 6) halo([x, y, z], r * (live ? .9 + .1 * flick : 1), c, (.06 + .26 * night) * (live ? flick * 1.3 : 1), mirror);
-        if (carAt[1] > ey + 4) for (const s_ of [-.62, .62]) { const q = (l, z) => [carAt[0] + side[0] * s_ + ahead[0] * l, carAt[1] + side[1] * s_ + ahead[1] * l, carAt[2] + z]; halo(q(-2.15, .7), .75, [1, .10, .05], .25 + .55 * night, mirror); halo(q(2.4, .65), 1.5, [1, .82, .52], .10 + .40 * night, mirror); }
       };
       const m = mirrorOf(W >> 1, H >> 1);
       gl.bindFramebuffer(gl.FRAMEBUFFER, m.fb); gl.viewport(0, 0, m.w, m.h); pass(true);
