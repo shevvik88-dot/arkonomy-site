@@ -27,12 +27,7 @@ const THUMB = 12; // half a slider thumb: its centre stops this far from the end
 const kind = (id) => KINDS.find((k) => k.id === id);
 
 // "1,480", "$1480.50" and "1480,50" are amounts; anything else is null.
-function typed(text) {
-  let s = text.replace(/[\s$]/g, '');
-  if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.');
-  s = s.replace(/,/g, '');
-  return /^(\d+\.?\d*|\.\d+)$/.test(s) ? typedAmount(s) : null;
-}
+const typed = (text) => typedAmount(text);
 
 const state = { balance: '', pay: '', payDate: '', other: false, bills: [] };
 let today = new Date(), nextId = 1;

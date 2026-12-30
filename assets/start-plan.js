@@ -1,6 +1,6 @@
 // Copied from the app repository: src/shared/startPlan.js, with paceOf from
-// typedFigures.js and the bank holidays from expectedIncome.js put in place of
-// the imports. Change it there, then copy it here.
+// typedFigures.js, the bank holidays from expectedIncome.js and parseMoneyInput
+// from categoryBudgets.js put in place of the imports. Change it there, then copy it here.
 // src/shared/startPlan.js
 //
 // The first plan, from what a new user types in (owner 2026-12-23): the
@@ -32,10 +32,8 @@ export const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.g
 
 /** What was typed as dollars, or null when it isn't an amount. */
 export function typedAmount(v) {
-  const s = String(v ?? "").trim();
-  if (!/\d/.test(s)) return null;
-  const n = Number(s);
-  return Number.isFinite(n) && n >= 0 && n <= MAX_AMOUNT ? cents(n) : null;
+  const n = typeof v === "number" ? cents(v) : parseMoneyInput(v); // a stored figure is a number already
+  return n !== null && n >= 0 && n <= MAX_AMOUNT ? n : null;
 }
 
 /** Days from today to a YYYY-MM-DD, or null when it isn't a date. */
@@ -61,6 +59,23 @@ export function likelyPaydays(today = new Date(), count = 4) {
 
 // The pace rounds to cents, so a few cents over a month are no "stays".
 const staysOf = (spare, daily, days) => (spare - daily * days >= 1 ? cents(spare - daily * days) : 0);
+
+// ── What was typed (src/shared/categoryBudgets.js) ─────────────────────────
+const BUDGET_MAX = 1_000_000_000;
+/** The text of a typed amount with a decimal point and no grouping, or null when
+ *  it can be read in two ways or isn't an amount. "1,250.50" → "1250.50"; a comma
+ *  before the last one or two digits is a decimal one ("12,50" → "12.50"). A
+ *  number still being typed counts ("7.", "7,", ".5"). */
+function moneyDigits(raw) {
+  let s = String(raw ?? "").replace(/[\s$]/g, "");
+  if (/^(\d*|[1-9]\d{0,2}(\.\d{3})+),\d{1,2}$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^[1-9]\d{0,2}(,\d{3})+(\.\d{0,2})?$/.test(s) || /^(\d+|[1-9]\d{0,2}(,\d{3})+),$/.test(s)) s = s.replace(/,/g, "");
+  return /^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(s) ? s : null;
+}
+function parseMoneyInput(raw) {
+  const s = moneyDigits(raw);
+  return s !== null && Number(s) <= BUDGET_MAX ? Number(s) : null;
+}
 
 // ── US bank holidays (Federal Reserve schedule) ────────────────────────────
 // A holiday on Sunday is observed Monday; one on Saturday is not observed
