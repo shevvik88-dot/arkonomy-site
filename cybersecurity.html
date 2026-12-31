@@ -107,7 +107,7 @@
     </a>
 
     <h1>Cybersecurity Policy</h1>
-    <div class="updated">Last updated: December 26, 2026</div>
+    <div class="updated">Last updated: December 31, 2026</div>
 
     <p>Arkonomy ("we", "our", or "us") is committed to protecting the confidentiality, integrity, and availability of user data and platform systems. This policy describes the controls we maintain to secure your information and our infrastructure.</p>
 
@@ -127,8 +127,8 @@
     <p>Access to Arkonomy systems follows the principle of least privilege:</p>
     <ul>
       <li><strong>Production access</strong> is limited to authorised accounts and protected with the security controls available on each production platform.</li>
-      <li><strong>Row-level security (RLS)</strong> is enforced at the database layer via Supabase — each user can only access their own records, regardless of application-layer behaviour.</li>
-      <li><strong>Encrypted environment variables</strong> — all API keys, secrets, and service credentials are stored as encrypted environment variables. They are never embedded in source code, client bundles, or version control.</li>
+      <li><strong>Row-level security (RLS)</strong> is enforced at the database layer via Supabase: the app itself can read only the records of the person who signed in. Server functions work with the database directly and check who is asking on every request.</li>
+      <li><strong>Encrypted environment variables</strong> — all secret keys and service credentials are stored as encrypted environment variables. They are never embedded in source code, client bundles, or version control.</li>
       <li><strong>Server-side execution</strong> — sensitive calls to Plaid, Stripe, and Anthropic are made from server-side edge functions so provider secrets are not exposed to the client.</li>
       <li>Access is removed when it is no longer required.</li>
     </ul>
@@ -136,7 +136,7 @@
     <h2>4. Encryption</h2>
     <p>User data is protected in transit and through the controls provided by Arkonomy's infrastructure providers:</p>
     <ul>
-      <li><strong>In transit</strong> — all communication between clients and servers uses TLS 1.2 or higher. Plain HTTP connections are rejected.</li>
+      <li><strong>In transit</strong> — all communication between clients and servers uses TLS 1.2 or higher. Plain HTTP connections are redirected to HTTPS.</li>
       <li><strong>At rest</strong> — data stored in Supabase is protected by provider-managed encryption at rest and access controls.</li>
       <li><strong>Session tokens</strong> — Supabase-issued tokens manage authenticated sessions and expire or rotate according to the configured authentication controls.</li>
     </ul>
@@ -170,7 +170,7 @@
     </ul>
 
     <h2>8. Vendor Risk Management</h2>
-    <p>Arkonomy relies on the following service providers to operate core product features. Their own policies and security documentation govern the controls they operate:</p>
+    <p>Arkonomy relies on the following service providers to operate core product features. Their own policies and security documentation govern the controls they operate. The <a href="https://app.arkonomy.com/privacy.html">Privacy Policy</a> lists every service, including those for email, error reports, analytics and sign-in:</p>
 
     <div class="card">
       <div class="card-title">Supabase (AWS)</div>
@@ -194,7 +194,7 @@
 
     <div class="card">
       <div class="card-title">Anthropic (Claude AI)</div>
-      <p>Used to generate coach responses and financial narratives. Depending on the feature, Arkonomy may send the user's message and selected financial context such as amounts, categories, recent transaction descriptions, goals, or portfolio summaries. Bank credentials are never sent. Anthropic's handling of API data is governed by its applicable terms and privacy commitments. <a href="https://www.anthropic.com/privacy" target="_blank" rel="noopener">anthropic.com/privacy</a></p>
+      <p>Used to generate coach responses and financial narratives. Depending on the feature, Arkonomy may send the user's message and selected financial context such as amounts, categories, the transactions a question is about (their names can include people you paid or who paid you), credit card names with their last 4 digits, goals, or account balances. In the family view, your partner's Coach also receives your first name. Your email address, full account numbers and bank credentials are not sent. Anthropic's handling of API data is governed by its applicable terms and privacy commitments. <a href="https://www.anthropic.com/privacy" target="_blank" rel="noopener">anthropic.com/privacy</a></p>
     </div>
 
     <h2>9. Policy Review</h2>
